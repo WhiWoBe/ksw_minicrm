@@ -1,0 +1,16 @@
+services:
+  crm:
+    build: .
+    ports:
+      - "8787:8787"
+    environment:
+      APP_PASSWORD: ${APP_PASSWORD:-beispiel}
+      SESSION_SECRET: ${SESSION_SECRET:-change-me}
+      DATA_DIR: /data
+      COOKIE_SECURE: ${COOKIE_SECURE:-0}
+    volumes:
+      - crm-data:/data
+    restart: unless-stopped
+
+volumes:
+  crm-data:
