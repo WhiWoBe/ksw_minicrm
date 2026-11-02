@@ -8,8 +8,8 @@ import {
   type ContactNext,
   type ContactOutcome,
 } from "../shared/contact";
-import { isNextAction } from "../shared/calendar";
-import { NEXT_ACTIONS, NEXT_ACTION_LABEL } from "../shared/stages";
+import { followUpActionChoices } from "../shared/form";
+import { NEXT_ACTION_LABEL } from "../shared/stages";
 
 export function ContactDialog({
   dealId,
@@ -37,7 +37,8 @@ export function ContactDialog({
   const [note, setNote] = useState("");
   const [date, setDate] = useState(todayIso());
   const [time, setTime] = useState("09:00");
-  const [action, setAction] = useState(plan && isNextAction(plan.action) ? plan.action : "CONTACT");
+  const followActions = followUpActionChoices(lead.stage);
+  const [action, setAction] = useState(plan && followActions.includes(plan.action as typeof followActions[number]) ? plan.action as typeof followActions[number] : "CONTACT");
   const [lossReason, setLossReason] = useState("");
   const [signed, setSigned] = useState(false);
   const [trialDate, setTrialDate] = useState(todayIso());
@@ -45,7 +46,7 @@ export function ContactDialog({
   const [trialDevice, setTrialDevice] = useState(deviceId);
   const [trialSource, setTrialSource] = useState("");
   const [error, setError] = useState("");
-  const ready = note.trim().length > 0
+  const ready = (selected === "trial" || note.trim().length > 0)
     && (selected !== "stay" || Boolean(date))
     && (selected !== "lost" || Boolean(lossReason.trim()))
     && (selected !== "sold" || signed)
@@ -77,7 +78,7 @@ export function ContactDialog({
             .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Der Kontakt konnte nicht gespeichert werden."));
         }}
       >
-        <h2>Kontakt dokumentieren</h2>
+        <h2>{openedTrial ? "Probestellung vereinbaren" : "Kontakt dokumentieren"}</h2>
         <div className="choice" role="radiogroup" aria-label="Ausgang">
           {outcomes.map((value) => (
             <label key={value}>
@@ -97,7 +98,7 @@ export function ContactDialog({
         </div>
         <label>
           Notiz
-          <textarea value={note} onChange={(event) => setNote(event.target.value)} autoFocus required />
+          <textarea value={note} onChange={(event) => setNote(event.target.value)} autoFocus required={selected !== "trial"} />
         </label>
         <div className="choice" role="radiogroup" aria-label="Nächster Schritt">
           {options.map((option) => (
@@ -111,8 +112,8 @@ export function ContactDialog({
           <div className="grid2">
             <label>
               Folgeaktion
-              <select value={action} onChange={(event) => { if (isNextAction(event.target.value)) setAction(event.target.value); }}>
-                {NEXT_ACTIONS.map((value) => <option key={value} value={value}>{NEXT_ACTION_LABEL[value]}</option>)}
+              <select value={action} onChange={(event) => { if (followActions.includes(event.target.value as typeof followActions[number])) setAction(event.target.value as typeof followActions[number]); }}>
+                {followActions.map((value) => <option key={value} value={value}>{NEXT_ACTION_LABEL[value]}</option>)}
               </select>
             </label>
             <label>

@@ -7,6 +7,16 @@
 - Prevent leads from skipping required stages or reaching closing/sale while still unqualified.
 - Add tests for valid, invalid, forward, backward, sale, loss, and reopened-loss transitions.
 
+## Consolidated lead progression
+
+- Add one primary `Vorgang fortsetzen` menu in `Aktionen` that shows only valid next steps for the current stage.
+- Use one shared workflow dialog and transition service for qualification, offer sent, trial agreement, offer acceptance, sale, and loss.
+- Keep `Kontakt dokumentieren` focused on communication outcomes, notes, and follow-up planning; offer progression afterward through the shared workflow.
+- Make the phase bar a read-only progress indicator.
+- Make pipeline drag-and-drop open the shared transition workflow instead of changing stages directly.
+- Remove duplicate trial, acceptance, sale, loss, and stage-change controls.
+- Reject or route generic API stage patches through the same transition service so every entry point applies identical validation and side effects.
+
 ## Customer form UX
 
 - Add a compact customer summary showing stage, device, contact details, and next action.

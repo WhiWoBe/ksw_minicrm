@@ -1,3 +1,18 @@
+import { NEXT_ACTIONS } from "./stages";
+
+export function planActionChoices(stage: string, existingAction?: string | null) {
+  return NEXT_ACTIONS.filter((action) => action !== "TRIAL" || stage === "OFFER" || existingAction === "TRIAL");
+}
+
+export function followUpActionChoices(stage: string) {
+  return NEXT_ACTIONS.filter((action) => action !== "TRIAL" || stage === "OFFER");
+}
+
+export function trialScheduleError(stage: string, action: string, existingAction?: string | null) {
+  if (action !== "TRIAL" || stage === "OFFER" || existingAction === "TRIAL") return null;
+  return "Probestellung erst im Angebot";
+}
+
 export function saleVisible(stage: string) {
   return stage === "DECIDE" || stage === "SALE";
 }

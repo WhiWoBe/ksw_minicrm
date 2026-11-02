@@ -12,6 +12,7 @@ import {
   type ContactOutcome,
 } from "../shared/contact.js";
 import type { Stage } from "../shared/stages.js";
+import { trialScheduleError } from "../shared/form.js";
 import { saleTransitionError } from "./deal-stage.js";
 import type { AppDatabase } from "./db.js";
 import { assignProductDevice, type SyncEffects } from "./product-sync.js";
@@ -44,10 +45,10 @@ function leadFacts(db: AppDatabase, dealId: string, stage: string): ContactLead 
 export function documentContact(db: AppDatabase, dealId: string, body: ContactBody, fileDirectory: string): Failure | Success {
   const row = db.select().from(deals).where(eq(deals.id, dealId)).get();
   if (!row) return { ok: false, status: 404, error: "Nicht gefunden" };
-  const note = body.note?.trim() ?? "";
-  if (!note) return { ok: false, status: 400, error: "Notiz fehlt" };
   if (!body.outcome || !isContactOutcome(body.outcome)) return { ok: false, status: 400, error: "Ausgang fehlt" };
   const outcome = body.outcome;
+  const note = body.note?.trim() ?? "";
+  if (outcome !== "trial" && !note) return { ok: false, status: 400, error: "Notiz fehlt" };
   const uid = body.uid?.trim() ?? "";
   const plan = uid
     ? db.select().from(calendarEvents).where(and(eq(calendarEvents.uid, uid), eq(calendarEvents.dealId, dealId))).get()
@@ -63,6 +64,10 @@ export function documentContact(db: AppDatabase, dealId: string, body: ContactBo
   const followDate = body.followUp?.date?.trim() ?? "";
   const followTime = body.followUp?.time?.trim() || "09:00";
   const followAction = body.followUp?.action && isNextAction(body.followUp.action) ? body.followUp.action : "CONTACT";
+  if (choice.next === "stay" && followAction === "TRIAL") {
+    const trialError = trialScheduleError(row.stage, followAction);
+    if (trialError) return { ok: false, status: 400, error: trialError };
+  }
   const followTimes = choice.next === "stay" ? eventTimes(followDate, followTime) : null;
   if (choice.next === "stay" && !followTimes) return { ok: false, status: 400, error: "Folgeaktion braucht ein Datum" };
 
@@ -112,8 +117,9 @@ export function documentContact(db: AppDatabase, dealId: string, body: ContactBo
     };
     const origin = trialSource === "stock" ? "Eigenes Lager" : trialSource === "delivery" ? "Lieferung" : "";
     const when = trialTimes ? localStamp(trialTimes.dtstart) : "";
+    const details = [when, trialPreset?.name, origin].filter(Boolean).join(" · ");
     const outcomeBody = choice.next === "trial"
-      ? `${label}: ${[when, trialPreset?.name, origin].filter(Boolean).join(" · ")}. ${note}`
+      ? `${label}: ${details}${note ? `. ${note}` : ""}`
       : `${label}: ${note}`;
     write("outcome", outcomeBody);
     if (target !== row.stage) write("stage", `${row.stage} → ${target}`);

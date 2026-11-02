@@ -28,8 +28,8 @@ import { FAIR_SAMPLE, SUPPLIER_SAMPLE } from "../shared/paste";
 import { readCard } from "./ocr";
 import exifr from "exifr";
 import { margin, offerNet, parseAmount, percentToRate, rateToPercent, roundMoney } from "../shared/pricing";
-import { saleVisible, trialDetailsReady, trialOfficeDraft } from "../shared/form";
-import { CHANCES, CLOSE_CHANCES, LOOKUP_KINDS, LOOKUP_LABEL, NEXT_ACTION_LABEL, NEXT_ACTIONS, OPEN_STAGES, STAGE_LABEL, chanceLabel, type LookupKind, type Stage } from "../shared/stages";
+import { planActionChoices, saleVisible, trialDetailsReady, trialOfficeDraft } from "../shared/form";
+import { CHANCES, CLOSE_CHANCES, LOOKUP_KINDS, LOOKUP_LABEL, NEXT_ACTION_LABEL, OPEN_STAGES, STAGE_LABEL, chanceLabel, type LookupKind, type Stage } from "../shared/stages";
 
 type View = "board" | "today" | "customers" | "prices" | "settings" | "bin";
 
@@ -1340,7 +1340,7 @@ function PlanModal({
         <h2>{plan ? "Aktion bearbeiten" : "Aktion planen"}</h2>
         <p>Was als Nächstes passiert und wann.</p>
         <div className="actions">
-          {NEXT_ACTIONS.map((value) => (
+          {planActionChoices(deal.stage, plan?.action).map((value) => (
             <button type="button" key={value} className={action === value ? "primary" : "ghost"} onClick={() => setAction(value)}>
               {NEXT_ACTION_LABEL[value]}
             </button>
@@ -1705,9 +1705,6 @@ function DealView({
         {deal.offPipelineAt && !deal.binnedAt && <p className="bin-note">Nicht in der Pipeline. Der Kunde bleibt gespeichert.</p>}
         <div className="deal-head">
           <h1>{form.name || "Lead"}</h1>
-          {(OPEN_STAGES as readonly string[]).includes(deal.stage) && (
-            <button type="button" className="ghost" onClick={() => setContactPlan("new")}>Kontakt hinzufügen</button>
-          )}
         </div>
         <p className="contact-links">
           {form.phone ? <a href={`tel:${form.phone}`}>{form.phone}</a> : <span>Kein Telefon</span>}
@@ -1820,6 +1817,9 @@ function DealView({
         <div className="aktion">
           <div className="aktion-buttons">
             <button type="button" className="ghost" onClick={() => { setPlanEdit(null); setPlanOpen(true); }}>Aktion hinzufügen</button>
+            {(OPEN_STAGES as readonly string[]).includes(deal.stage) && (
+              <button type="button" className="ghost" onClick={() => setContactPlan("new")}>Kontakt dokumentieren</button>
+            )}
             {confirmed && <button type="button" className="ghost" onClick={() => setOfferTick((tick) => tick + 1)}>Angebot erstellen</button>}
             {trialDetailsReady({
               probeAt: deal.probeAt,

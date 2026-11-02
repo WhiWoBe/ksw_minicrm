@@ -14,6 +14,7 @@ import { openDatabase } from "./db.js";
 import { calendarEvents, dealItems, dealLeases, dealProducts, deals, devicePresets, documents, leaseOffers, logEntries, lookups, practiceCosts, priceItems, salesProcesses, settings } from "./schema.js";
 import { pushPresetToDeals, registerDevicePresetRoutes } from "./routes/device-presets.js";
 import { registerContactRoutes } from "./contact.js";
+import { postPlan } from "./plan-schedule.js";
 import { saleTransitionError } from "./deal-stage.js";
 import { assignProductDevice, deleteStoredDocument, ownedDocuments as ownedDocumentRows, prefillSlot as prefillProductSlot, syncDealDocuments as syncProductDocuments } from "./product-sync.js";
 import { registerSettingsRoutes } from "./routes/settings.js";
@@ -827,14 +828,12 @@ app.delete("/api/deals/:id/plan", (c) => {
   return c.json(presentDeal(dealById(row.id)!));
 });
 
-app.post("/api/deals/:id/plan", async (c) => {
-  const row = dealById(c.req.param("id"));
-  if (!row) return c.json({ error: "Nicht gefunden" }, 404);
-  const body = await c.req.json<{ action?: string; date?: string; time?: string; uid?: string }>();
-  if (!body.action || !isNextAction(body.action)) return c.json({ error: "Aktion fehlt" }, 400);
-  if (!savePlan(row, body.action, body.date ?? "", body.time ?? "", body.uid)) return c.json({ error: "Zeitpunkt fehlt" }, 400);
-  return c.json(presentDeal(dealById(row.id)!));
-});
+app.post("/api/deals/:id/plan", (c) => postPlan(
+  c,
+  db,
+  (deal, action, date, time, uid) => savePlan(deal, action, date, time, uid),
+  (id) => presentDeal(dealById(id)!),
+));
 
 registerContactRoutes(app, db, (id) => presentDeal(dealById(id)!), filesDir());
 

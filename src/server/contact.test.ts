@@ -316,6 +316,41 @@ describe("contact documentation", () => {
     });
   });
 
+  it("completes a trial without a note and keeps the history line clean", async () => {
+    const { app, db } = testApp();
+    lead(db, { id: "quiet", stage: "OFFER" });
+    db.update(calendarEvents).set({ action: "TRIAL" }).where(eq(calendarEvents.uid, "quiet-plan")).run();
+    preset(db, "device-1", "Gerät Beispiel", 20000);
+    const response = await post(app, "quiet", {
+      outcome: "trial",
+      next: "trial",
+      note: "  ",
+      trial: { date: "2026-11-19", time: "14:30", devicePresetId: "device-1", source: "delivery" },
+    });
+    expect(response.status).toBe(200);
+    const saved = snapshot(db, "quiet");
+    expect(saved.stage).toBe("PROBE");
+    expect(saved.logs).toEqual([
+      { kind: "outcome", body: "Probestellung vereinbart: 19.11.2026 14:30 · Gerät Beispiel · Lieferung" },
+      { kind: "stage", body: "OFFER → PROBE" },
+    ]);
+    expect(db.select().from(calendarEvents).where(eq(calendarEvents.uid, "quiet-plan")).get()?.status).toBe("CANCELLED");
+  });
+
+  it("rejects a new trial follow-up outside the offer stage", async () => {
+    const { app, db } = testApp();
+    lead(db, { id: "early", stage: "QUAL" });
+    const before = snapshot(db, "early");
+    const response = await post(app, "early", {
+      outcome: "mailbox",
+      next: "stay",
+      followUp: { action: "TRIAL", date: "2026-11-21", time: "11:30" },
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "Probestellung erst im Angebot" });
+    expect(snapshot(db, "early")).toEqual(before);
+  });
+
   it("rejects a trial with missing fields and leaves the lead unchanged", async () => {
     const { app, db } = testApp();
     lead(db, { id: "gap", stage: "OFFER" });
@@ -327,7 +362,7 @@ describe("contact documentation", () => {
       { date: "2026-11-19", time: "14:30", devicePresetId: "device-1", source: "later" },
     ];
     for (const trial of bodies) {
-      const response = await post(app, "gap", { outcome: "trial", next: "trial", trial });
+      const response = await post(app, "gap", { outcome: "trial", next: "trial", note: "", trial });
       expect(response.status).toBe(400);
       expect(snapshot(db, "gap")).toEqual(before);
     }
