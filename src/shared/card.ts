@@ -10,12 +10,26 @@ export type ParsedCard = {
 
 const PRACTICE_RE = /\b(praxis|klinik|mvz|gmbh|zentrum|institut|hospital|gemeinschaftspraxis|medicum)\b/i;
 const PERSON_RE = /^(?:(?:prof|dr|med|dent|dipl|rer|nat|phil|univ|herr|frau)\.?\s*)+/i;
+const ROLE_RE = /(?<![\p{L}\p{N}])(?:fachärztin|facharzt|zahnärztin|zahnarzt|ärztin|arzt|für)(?![\p{L}\p{N}])/iu;
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
-const PHONE_RE = /(\+|0)\d[\d\s./()-]{6,}\d/;
-const CITY_RE = /\b(\d{5})\s+([\p{L}][\p{L}.\-]*(?:\s+[\p{L}][\p{L}.\-]*){0,3})/u;
+const PHONE_RE = /(\+|0)\s*\d[\d\s./()\-—]{6,}\d/g;
+const DATE_RE = /^\d{1,2}\.\d{1,2}\.\d{2,4}$/;
+const CITY_RE = /\b([\dOIl]{5})\s+([\p{L}][\p{L}.\-]*(?:\s+[\p{L}][\p{L}.\-]*){0,3})/u;
+const STREET_RE = /(?:straße|strasse|str\.?|weg|platz|allee|ring|gasse)\b/i;
+const HOUSE_RE = /^\d{1,4}[a-z]?$/i;
+const LABEL_RE = /\b(?:E[- ]?Mail|Mail|Telefon|Tel|Fon|Phone|Mobile|Mobil)\b\s*[:|]?\s*/gi;
+
+function cleanOcr(text: string): string {
+  return text
+    .normalize("NFKC")
+    .replace(/[‐‑‒–—]/g, "-")
+    .replace(/\s*([@])\s*/g, "$1")
+    .replace(/\s+([.])\s+(?=[a-z]{2,}\b)/gi, "$1")
+    .replace(LABEL_RE, "");
+}
 
 function linesOf(text: string): string[] {
-  return text
+  return cleanOcr(text)
     .split(/\r?\n/)
     .map((line) => line.replace(/\s+/g, " ").trim())
     .filter(Boolean);
@@ -31,16 +45,24 @@ function pullEmail(lines: string[]): string {
   return take(lines, index).match(EMAIL_RE)?.[0] ?? "";
 }
 
-function pullPhone(lines: string[]): string {
-  const index = lines.findIndex((line) => {
-    const match = line.match(PHONE_RE);
-    if (!match) return false;
+function isDateShaped(value: string): boolean {
+  return DATE_RE.test(value.replace(/\s+/g, ""));
+}
+
+function phoneIn(line: string): string {
+  PHONE_RE.lastIndex = 0;
+  for (const match of line.matchAll(PHONE_RE)) {
     const digits = match[0].replace(/\D/g, "");
-    return digits.length >= 7 && digits.length <= 15;
-  });
+    if (digits.length < 7 || digits.length > 15 || isDateShaped(match[0])) continue;
+    return match[0].replace(/\s+/g, " ").trim();
+  }
+  return "";
+}
+
+function pullPhone(lines: string[]): string {
+  const index = lines.findIndex((line) => phoneIn(line));
   if (index < 0) return "";
-  const match = take(lines, index).match(PHONE_RE)?.[0] ?? "";
-  return match.replace(/\s+/g, " ").trim();
+  return phoneIn(take(lines, index));
 }
 
 function pullCity(lines: string[]): string {
@@ -48,13 +70,18 @@ function pullCity(lines: string[]): string {
   if (index < 0) return "";
   const match = take(lines, index).match(CITY_RE);
   if (!match) return "";
-  return `${match[1]} ${match[2]}`.trim();
+  const postCode = match[1].replace(/[OIl]/g, (char) => char === "O" ? "0" : "1");
+  return `${postCode} ${match[2]}`.trim();
 }
 
 function pullStreet(lines: string[]): string {
-  const index = lines.findIndex((line) => /(?:straße|strasse|str\.)\b|\b(?:weg|platz|allee|ring|gasse)\b/i.test(line) && /\d/.test(line));
-  if (index < 0) return "";
-  return take(lines, index);
+  const numbered = lines.findIndex((line) => STREET_RE.test(line) && /\d/.test(line));
+  if (numbered >= 0) return take(lines, numbered);
+  const named = lines.findIndex((line, index) => STREET_RE.test(line) && HOUSE_RE.test(lines[index + 1] ?? ""));
+  if (named < 0) return "";
+  const street = `${lines[named]} ${lines[named + 1]}`;
+  lines.splice(named, 2);
+  return street;
 }
 
 function pullPractice(lines: string[]): string {
@@ -70,7 +97,7 @@ function pullName(lines: string[]): string {
   });
   if (titled >= 0) return take(lines, titled);
   const person = lines.findIndex((line) => {
-    if (PRACTICE_RE.test(line) || /\d/.test(line)) return false;
+    if (PRACTICE_RE.test(line) || ROLE_RE.test(line) || /\d/.test(line)) return false;
     const words = line.split(" ");
     return words.length >= 2 && words.length <= 4 && words.every((word) => /^[\p{L}.\-]+$/u.test(word));
   });

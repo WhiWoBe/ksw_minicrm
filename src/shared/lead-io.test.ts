@@ -23,8 +23,51 @@ describe("business card", () => {
     expect(card?.city).toBe("10115 Berlin");
   });
 
+  it("repairs common OCR spacing and postcode mistakes", () => {
+    const card = parseCard(`Dr. med. Anna Muster\nOrthopädische Praxis am Park\nParkstr. 7\n1O115 Berlin\nTelefon: +49 (0) 30 — 123 45 67\nE-Mail: anna.muster @ praxis-park . de`);
+    expect(card?.name).toBe("Dr. med. Anna Muster");
+    expect(card?.practice).toBe("Orthopädische Praxis am Park");
+    expect(card?.street).toBe("Parkstr. 7");
+    expect(card?.city).toBe("10115 Berlin");
+    expect(card?.phone).toBe("+49 (0) 30 - 123 45 67");
+    expect(card?.email).toBe("anna.muster@praxis-park.de");
+  });
+
   it("rejects text that is not a card", () => {
     expect(parseCard("Hallo Thomas\nBis morgen")).toBeNull();
+  });
+
+  it("does not strip letters from real words that start like labels", () => {
+    const card = parseCard("Praxis Mailand\nFontanestraße 12\n12169 Teltow\n0301234567");
+    expect(card?.practice).toBe("Praxis Mailand");
+    expect(card?.street).toBe("Fontanestraße 12");
+    expect(card?.city).toBe("12169 Teltow");
+    expect(card?.phone).toBe("0301234567");
+  });
+
+  it("repairs O, I, and l inside a postcode", () => {
+    expect(parseCard("Praxis Nord\n1O115 Berlin")?.city).toBe("10115 Berlin");
+    expect(parseCard("Praxis Nord\nI0115 Berlin")?.city).toBe("10115 Berlin");
+    expect(parseCard("Praxis Nord\n10I15 Berlin")?.city).toBe("10115 Berlin");
+  });
+
+  it("rejects a date without rejecting a compact phone number", () => {
+    const card = parseCard("Ada Beispiel\nPraxis Nord\n01.11.2026\n0301234567\n10115 Berlin");
+    expect(card?.phone).toBe("0301234567");
+    expect(card?.note).toContain("01.11.2026");
+  });
+
+  it("joins a house number that sits on the following line", () => {
+    expect(parseCard("Praxis Nord\nAdlerweg\n12\n12203 Berlin")?.street).toBe("Adlerweg 12");
+    expect(parseCard("Praxis Nord\nKantallee\n12a\n12203 Berlin")?.street).toBe("Kantallee 12a");
+    expect(parseCard("Praxis Nord\nKirschgasse\n12\n12203 Berlin")?.street).toBe("Kirschgasse 12");
+  });
+
+  it("does not use a professional title as the name", () => {
+    const card = parseCard("Fachärztin für Orthopädie\nAda Beispiel\nPraxis Nord\n10115 Berlin");
+    expect(card?.name).toBe("Ada Beispiel");
+    expect(card?.practice).toBe("Praxis Nord");
+    expect(card?.note).toContain("Fachärztin für Orthopädie");
   });
 });
 
