@@ -1,16 +1,25 @@
-import { NEXT_ACTIONS } from "./stages";
+import { type NextAction } from "./stages";
 
-export function planActionChoices(stage: string, existingAction?: string | null) {
-  return NEXT_ACTIONS.filter((action) => action !== "TRIAL" || stage === "OFFER" || existingAction === "TRIAL");
+const REMINDERS = ["CONTACT", "WAIT"] as const satisfies readonly NextAction[];
+
+export function planActionChoices(existingAction?: string | null): NextAction[] {
+  if (existingAction === "OFFER" || existingAction === "TRIAL") return [existingAction, ...REMINDERS];
+  return [...REMINDERS];
 }
 
-export function followUpActionChoices(stage: string) {
-  return NEXT_ACTIONS.filter((action) => action !== "TRIAL" || stage === "OFFER");
+export function followUpActionChoices(): NextAction[] {
+  return [...REMINDERS];
 }
 
-export function trialScheduleError(stage: string, action: string, existingAction?: string | null) {
-  if (action !== "TRIAL" || stage === "OFFER" || existingAction === "TRIAL") return null;
-  return "Probestellung erst im Angebot";
+export function planScheduleError(action: string, existingAction?: string | null) {
+  if (action === "CONTACT" || action === "WAIT") return null;
+  if ((action === "OFFER" || action === "TRIAL") && existingAction === action) return null;
+  if (action === "OFFER" || action === "TRIAL") return "Nur Kontakt oder Warten";
+  return null;
+}
+
+export function hasFutureAction(plans: { status?: string | null; dtstart?: string | null }[], today: string) {
+  return plans.some((plan) => plan.status === "CONFIRMED" && (plan.dtstart ?? "").slice(0, 10) >= today);
 }
 
 export function saleVisible(stage: string) {

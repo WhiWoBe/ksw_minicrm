@@ -16,6 +16,14 @@
 - Make pipeline drag-and-drop open the shared transition workflow instead of changing stages directly.
 - Remove duplicate trial, acceptance, sale, loss, and stage-change controls.
 - Reject or route generic API stage patches through the same transition service so every entry point applies identical validation and side effects.
+- Make incomplete workflow indicators actionable through the existing workflow dialogs. For example, `Keine Probestellung` opens the same flow as `Probestellung vereinbaren`; completed indicators remain informational.
+- After a trial date is saved, mark `Probestellung vereinbart` as complete and make `Abschluss dokumentieren` the next action in `Vorgang fortsetzen`.
+- In the closing workflow, offer exactly these outcomes:
+  - `Angebot aktualisieren`: move to `Abschluss`, flag the offer for revision, then make updating and resending it the next action.
+  - `Mündliche Zusage`: move to `Abschluss`, keep the lead open, and require a follow-up date while awaiting the customer or signed offer.
+  - `Verkauf`: close as won only when a signed offer has been recorded.
+  - `Absage`: close immediately when no trial device is with the customer; otherwise keep the case open until `Abholung organisieren` is completed.
+- Derive the next `Vorgang fortsetzen` action from the saved closing outcome so the workflow cannot bypass offer revision, follow-up, signed-offer validation, or device pickup.
 
 ## Customer form UX
 

@@ -19,13 +19,11 @@ export function FollowUpActions({
   plans,
   onDocument,
   onEdit,
-  onAdd,
   onRemove,
 }: {
   plans: DealPlan[];
   onDocument: (item: DealPlan) => void;
   onEdit: (item: DealPlan) => void;
-  onAdd: () => void;
   onRemove: (item: DealPlan) => void;
 }) {
   const confirmed = confirmedPlans(plans);
@@ -54,7 +52,6 @@ export function FollowUpActions({
         onToggleMenu={() => setOpenMenu((value) => value === current.uid ? null : current.uid)}
         onDocument={onDocument}
         onEdit={onEdit}
-        onAdd={onAdd}
         onRemove={onRemove}
         onCloseMenu={() => setOpenMenu(null)}
       />
@@ -79,7 +76,6 @@ export function FollowUpActions({
           onToggleMenu={() => setOpenMenu((value) => value === item.uid ? null : item.uid)}
           onDocument={onDocument}
           onEdit={onEdit}
-          onAdd={onAdd}
           onRemove={onRemove}
           onCloseMenu={() => setOpenMenu(null)}
         />
@@ -94,7 +90,6 @@ function FollowUpRow({
   onToggleMenu,
   onDocument,
   onEdit,
-  onAdd,
   onRemove,
   onCloseMenu,
 }: {
@@ -103,7 +98,6 @@ function FollowUpRow({
   onToggleMenu: () => void;
   onDocument: (item: DealPlan) => void;
   onEdit: (item: DealPlan) => void;
-  onAdd: () => void;
   onRemove: (item: DealPlan) => void;
   onCloseMenu: () => void;
 }) {
@@ -112,7 +106,7 @@ function FollowUpRow({
       <button type="button" className="follow-hit" onClick={() => onDocument(item)}>{planLabel(item)}</button>
       <button type="button" className="icon-btn" aria-label="Kontakt dokumentieren" onClick={() => onDocument(item)}>✓</button>
       <div className="menu">
-        <button type="button" className="ghost" aria-expanded={menuOpen} aria-haspopup="menu" onClick={onToggleMenu}>
+        <button type="button" className="secondary" aria-expanded={menuOpen} aria-haspopup="menu" onClick={onToggleMenu}>
           Weitere Aktionen
         </button>
         {menuOpen && (
@@ -120,7 +114,6 @@ function FollowUpRow({
             <button type="button" role="menuitem" onClick={() => { onCloseMenu(); onEdit(item); }}>Bearbeiten</button>
             <button type="button" role="menuitem" onClick={() => { onCloseMenu(); onEdit(item); }}>Verschieben</button>
             <button type="button" role="menuitem" onClick={() => { onCloseMenu(); onRemove(item); }}>Entfernen</button>
-            <button type="button" role="menuitem" onClick={() => { onCloseMenu(); onAdd(); }}>Weitere Aktion</button>
           </div>
         )}
       </div>

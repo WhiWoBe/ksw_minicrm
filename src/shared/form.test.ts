@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { followUpActionChoices, planActionChoices, saleVisible, trialDetailsReady, trialOfficeDraft, trialScheduleError } from "./form";
+import { followUpActionChoices, hasFutureAction, planActionChoices, planScheduleError, saleVisible, trialDetailsReady, trialOfficeDraft } from "./form";
 
 describe("customer form rules", () => {
   it("hides sale before decide", () => {
-    expect(["NEW", "QUAL", "OFFER", "PROBE"].every((stage) => !saleVisible(stage))).toBe(true);
+    expect(["NEW", "QUAL", "PREP"].every((stage) => !saleVisible(stage))).toBe(true);
     expect(saleVisible("DECIDE")).toBe(true);
     expect(saleVisible("SALE")).toBe(true);
   });
@@ -16,19 +16,28 @@ describe("customer form rules", () => {
     expect(trialDetailsReady({ probeAt: "2026-11-19T14:30:00", deviceSource: "stock", hasDevice: false })).toBe(false);
   });
 
-  it("offers a new trial action only from the offer stage and keeps an existing one editable", () => {
-    expect(planActionChoices("OFFER")).toContain("TRIAL");
-    for (const stage of ["NEW", "QUAL", "PROBE", "DECIDE", "SALE", "NOSALE"]) {
-      expect(planActionChoices(stage)).not.toContain("TRIAL");
-      expect(planActionChoices(stage, "TRIAL")).toContain("TRIAL");
-      expect(followUpActionChoices(stage)).not.toContain("TRIAL");
-    }
-    expect(followUpActionChoices("OFFER")).toContain("TRIAL");
-    expect(trialScheduleError("QUAL", "TRIAL")).toBe("Probestellung erst im Angebot");
-    expect(trialScheduleError("PROBE", "TRIAL", "CONTACT")).toBe("Probestellung erst im Angebot");
-    expect(trialScheduleError("OFFER", "TRIAL")).toBeNull();
-    expect(trialScheduleError("PROBE", "TRIAL", "TRIAL")).toBeNull();
-    expect(trialScheduleError("QUAL", "CONTACT")).toBeNull();
+  it("plans only a contact or wait reminder and keeps a legacy action editable", () => {
+    expect(planActionChoices()).toEqual(["CONTACT", "WAIT"]);
+    expect(followUpActionChoices()).toEqual(["CONTACT", "WAIT"]);
+    expect(planActionChoices("TRIAL")).toEqual(["TRIAL", "CONTACT", "WAIT"]);
+    expect(planActionChoices("OFFER")).toEqual(["OFFER", "CONTACT", "WAIT"]);
+    expect(planScheduleError("TRIAL")).toBe("Nur Kontakt oder Warten");
+    expect(planScheduleError("OFFER")).toBe("Nur Kontakt oder Warten");
+    expect(planScheduleError("TRIAL", "CONTACT")).toBe("Nur Kontakt oder Warten");
+    expect(planScheduleError("OFFER", "WAIT")).toBe("Nur Kontakt oder Warten");
+    expect(planScheduleError("TRIAL", "TRIAL")).toBeNull();
+    expect(planScheduleError("OFFER", "OFFER")).toBeNull();
+    expect(planScheduleError("CONTACT")).toBeNull();
+    expect(planScheduleError("WAIT")).toBeNull();
+  });
+
+  it("shows a reminder only when no confirmed action is still ahead", () => {
+    const today = "2026-11-03";
+    expect(hasFutureAction([], today)).toBe(false);
+    expect(hasFutureAction([{ status: "CANCELLED", dtstart: "2026-11-20T09:00:00" }], today)).toBe(false);
+    expect(hasFutureAction([{ status: "CONFIRMED", dtstart: "2026-11-02T09:00:00" }], today)).toBe(false);
+    expect(hasFutureAction([{ status: "CONFIRMED", dtstart: "2026-11-03T09:00:00" }], today)).toBe(true);
+    expect(hasFutureAction([{ status: "CONFIRMED", dtstart: "2026-11-20T09:00:00" }], today)).toBe(true);
   });
 
   it("requires a back-office address before preparing the trial draft", () => {

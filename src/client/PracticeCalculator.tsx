@@ -82,7 +82,7 @@ export function PracticeCalculator({ presets, onClose }: { presets: DevicePreset
     <div className="show-room">
       <div className="show-sheet">
         <div className="actions">
-          <button type="button" className="ghost" onClick={onClose}>Zurück zur Pipeline</button>
+          <button type="button" className="secondary" onClick={onClose}>Zurück zur Pipeline</button>
         </div>
         <h1>Amortisationsrechner</h1>
         <section>
@@ -121,7 +121,7 @@ export function PracticeCalculator({ presets, onClose }: { presets: DevicePreset
                   </div>
                   <div className="factor-picks">
                       {factorChoices(line.ziffer).map((factor) => (
-                        <button type="button" key={factor} className={parseAmount(line.factor) === factor ? "active" : "ghost"} onClick={() => updateLine(setLines, line.id, { factor: formatFactor(factor) })}>{formatFactor(factor)}</button>
+                        <button type="button" key={factor} className={parseAmount(line.factor) === factor ? "active" : ""} onClick={() => updateLine(setLines, line.id, { factor: formatFactor(factor) })}>{formatFactor(factor)}</button>
                       ))}
                       <span className="bill-cap">bis {formatFactor(band.max)}</span>
                       <TrashButton onClick={() => setLines((rows) => rows.filter((row) => row.id !== line.id))} />
@@ -220,7 +220,7 @@ export function PracticeCalculator({ presets, onClose }: { presets: DevicePreset
           </div>
           <button
             type="button"
-            className="ghost"
+            className="secondary"
             onClick={() => {
               const id = nextId.current;
               nextId.current += 1;
@@ -232,8 +232,8 @@ export function PracticeCalculator({ presets, onClose }: { presets: DevicePreset
         </section>
         <section className={mode === "buy" ? "chart-buy" : "chart-lease"}>
           <div className="mode-toggle">
-            <button type="button" className={mode === "buy" ? "active" : "ghost"} onClick={() => setMode("buy")}>Kaufen</button>
-            <button type="button" className={mode === "lease" ? "active" : "ghost"} onClick={() => setMode("lease")}>Leasing</button>
+            <button type="button" className={mode === "buy" ? "active" : ""} onClick={() => setMode("buy")}>Kaufen</button>
+            <button type="button" className={mode === "lease" ? "active" : ""} onClick={() => setMode("lease")}>Leasing</button>
           </div>
           <div className="grid2">
             {mode === "buy" ? (
@@ -279,7 +279,7 @@ export function PracticeCalculator({ presets, onClose }: { presets: DevicePreset
           <FlowChart months={picture.months} />
         </section>
         <div className="actions">
-          <button type="button" className="ghost" onClick={onClose}>Schließen</button>
+          <button type="button" className="secondary" onClick={onClose}>Schließen</button>
         </div>
       </div>
     </div>

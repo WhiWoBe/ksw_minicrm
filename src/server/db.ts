@@ -178,6 +178,32 @@ anbei die Unterlagen.',
 );
 `;
 
+export function migratePrepStages(sqlite: Database.Database) {
+  const columns = new Set(
+    (sqlite.prepare("PRAGMA table_info(deals)").all() as { name: string }[]).map((row) => row.name),
+  );
+  if (!columns.has("offer_sent_at") || !columns.has("trial_status") || !columns.has("trial_resolved_at")) return;
+  sqlite.exec(`
+    UPDATE deals
+    SET offer_sent_at = COALESCE(NULLIF(offer_sent_at, ''), updated_at),
+        stage = 'PREP'
+    WHERE stage = 'OFFER';
+    UPDATE deals
+    SET offer_sent_at = COALESCE(NULLIF(offer_sent_at, ''), updated_at),
+        trial_status = CASE
+          WHEN COALESCE(trial_status, 'none') IN ('', 'none') AND probe_at IS NOT NULL AND probe_at != '' THEN 'scheduled'
+          WHEN COALESCE(trial_status, '') = '' THEN 'none'
+          ELSE trial_status
+        END,
+        stage = 'PREP'
+    WHERE stage = 'PROBE';
+    UPDATE deals
+    SET offer_sent_at = COALESCE(NULLIF(offer_sent_at, ''), updated_at)
+    WHERE stage IN ('DECIDE', 'SALE') AND (offer_sent_at IS NULL OR offer_sent_at = '');
+    UPDATE deals SET trial_status = 'none' WHERE trial_status IS NULL OR trial_status = '';
+  `);
+}
+
 export function openDatabase(dataDir: string) {
   fs.mkdirSync(dataDir, { recursive: true });
   fs.mkdirSync(path.join(dataDir, "audio"), { recursive: true });
@@ -208,10 +234,16 @@ export function openDatabase(dataDir: string) {
     ["doc_briefing", "INTEGER NOT NULL DEFAULT 0"],
     ["doc_offer", "INTEGER NOT NULL DEFAULT 0"],
     ["doc_lease", "INTEGER NOT NULL DEFAULT 0"],
+    ["offer_sent_at", "TEXT"],
+    ["trial_status", "TEXT NOT NULL DEFAULT 'none'"],
+    ["trial_resolved_at", "TEXT"],
+    ["offer_revision", "INTEGER NOT NULL DEFAULT 0"],
+    ["pickup_pending", "INTEGER NOT NULL DEFAULT 0"],
   ];
   for (const [name, type] of dealAdds) {
     if (!dealColumns.has(name)) sqlite.exec(`ALTER TABLE deals ADD COLUMN ${name} ${type}`);
   }
+  migratePrepStages(sqlite);
   if (!dealColumns.has("qualified")) {
     sqlite.exec("UPDATE deals SET qualified = 1 WHERE stage != 'NEW'");
   }

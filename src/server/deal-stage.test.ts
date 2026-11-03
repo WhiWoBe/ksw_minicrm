@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import { afterEach, describe, expect, it } from "vitest";
 import { openDatabase, type AppDatabase } from "./db.js";
 import { saleTransitionError } from "./deal-stage.js";
+import { stagePatchError } from "./progress.js";
 import { calendarEvents, deals, logEntries } from "./schema.js";
 
 const opened: { dir: string; db: AppDatabase }[] = [];
@@ -18,25 +19,12 @@ function testApp() {
   app.patch("/api/deals/:id", async (c) => {
     const current = db.select().from(deals).where(eq(deals.id, c.req.param("id"))).get();
     if (!current) return c.json({ error: "Nicht gefunden" }, 404);
-    const body = await c.req.json<{ stage?: string; signed?: boolean }>();
-    const nextStage = typeof body.stage === "string" ? body.stage : current.stage;
-    const error = saleTransitionError(current.stage, nextStage, body.signed);
+    const body = await c.req.json<{ stage?: string; signed?: boolean; nosaleChoice?: string }>();
+    const blocked = stagePatchError(current.stage, body);
+    if (blocked) return c.json({ error: blocked }, 400);
+    const error = saleTransitionError(current.stage, typeof body.stage === "string" ? body.stage : current.stage, body.signed);
     if (error) return c.json({ error }, 400);
-    if (nextStage === "SALE" && current.stage !== "SALE") {
-      const stamp = new Date().toISOString();
-      db.update(deals).set({ stage: "SALE", docOffer: 1, updatedAt: stamp }).where(eq(deals.id, current.id)).run();
-      db.insert(logEntries).values({
-        id: crypto.randomUUID(),
-        dealId: current.id,
-        processId: "process-1",
-        kind: "stage",
-        body: `${current.stage} → SALE`,
-        audioPath: null,
-        filePath: null,
-        createdAt: stamp,
-      }).run();
-    }
-    return c.json({ ok: true });
+    return c.json({ ok: true, stage: current.stage });
   });
   return { app, db };
 }
@@ -91,7 +79,7 @@ afterEach(() => {
 describe("sale transitions", () => {
   it("rejects every sale before decide and leaves the deal unchanged", async () => {
     const { app, db } = testApp();
-    for (const stage of ["NEW", "QUAL", "OFFER", "PROBE"]) {
+    for (const stage of ["NEW", "QUAL", "PREP"]) {
       lead(db, stage, stage);
       const before = snapshot(db, stage);
       const response = await app.request(`/api/deals/${stage}`, {
@@ -100,38 +88,25 @@ describe("sale transitions", () => {
         body: JSON.stringify({ stage: "SALE", signed: true }),
       });
       expect(response.status).toBe(400);
-      expect(await response.json()).toEqual({ error: "Verkauf erst im Abschluss" });
+      expect(await response.json()).toEqual({ error: "Stufe nur über den Vorgang" });
       expect(snapshot(db, stage)).toEqual(before);
     }
   });
 
-  it("rejects an unsigned sale from decide and accepts a confirmed one", async () => {
+  it("rejects a signed sale patch and keeps the sale rule for the progression service", async () => {
     const { app, db } = testApp();
-    lead(db, "open", "DECIDE");
     lead(db, "ready", "DECIDE");
-    const before = snapshot(db, "open");
-    const unsigned = await app.request("/api/deals/open", {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ stage: "SALE" }),
-    });
-    expect(unsigned.status).toBe(400);
-    expect(await unsigned.json()).toEqual({ error: "Unterschriebenes Angebot fehlt" });
-    expect(snapshot(db, "open")).toEqual(before);
+    const before = snapshot(db, "ready");
     const signed = await app.request("/api/deals/ready", {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ stage: "SALE", signed: true }),
     });
-    expect(signed.status).toBe(200);
-    expect(snapshot(db, "ready")).toMatchObject({
-      stage: "SALE",
-      docOffer: 1,
-      plans: ["CONFIRMED"],
-      logs: [
-        { kind: "note", body: "Bestehend" },
-        { kind: "stage", body: "DECIDE → SALE" },
-      ],
-    });
+    expect(signed.status).toBe(400);
+    expect(await signed.json()).toEqual({ error: "Stufe nur über den Vorgang" });
+    expect(snapshot(db, "ready")).toEqual(before);
+    expect(saleTransitionError("DECIDE", "SALE", true)).toBeNull();
+    expect(saleTransitionError("PREP", "SALE", true)).toBe("Verkauf erst im Abschluss");
+    expect(saleTransitionError("DECIDE", "SALE", false)).toBe("Unterschriebenes Angebot fehlt");
   });
 });

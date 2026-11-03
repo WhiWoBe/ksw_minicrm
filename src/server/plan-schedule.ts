@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { isNextAction } from "../shared/calendar.js";
-import { trialScheduleError } from "../shared/form.js";
+import { planScheduleError } from "../shared/form.js";
 import type { NextAction } from "../shared/stages.js";
 import type { AppDatabase } from "./db.js";
 import { calendarEvents, deals } from "./schema.js";
@@ -22,8 +22,8 @@ export async function postPlan(
   const existing = body.uid
     ? db.select().from(calendarEvents).where(and(eq(calendarEvents.uid, body.uid), eq(calendarEvents.dealId, row.id))).get()
     : undefined;
-  const trialError = trialScheduleError(row.stage, body.action, existing?.action);
-  if (trialError) return c.json({ error: trialError }, 400);
+  const scheduleError = planScheduleError(body.action, existing?.action);
+  if (scheduleError) return c.json({ error: scheduleError }, 400);
   if (!save(row, body.action, body.date ?? "", body.time ?? "", body.uid)) return c.json({ error: "Zeitpunkt fehlt" }, 400);
   return c.json(present(row.id));
 }

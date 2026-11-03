@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { TrashButton } from "./TrashButton";
 import {
@@ -28,8 +28,9 @@ import { FAIR_SAMPLE, SUPPLIER_SAMPLE } from "../shared/paste";
 import { readCard } from "./ocr";
 import exifr from "exifr";
 import { margin, offerNet, parseAmount, percentToRate, rateToPercent, roundMoney } from "../shared/pricing";
-import { planActionChoices, saleVisible, trialDetailsReady, trialOfficeDraft } from "../shared/form";
-import { CHANCES, CLOSE_CHANCES, LOOKUP_KINDS, LOOKUP_LABEL, NEXT_ACTION_LABEL, OPEN_STAGES, STAGE_LABEL, chanceLabel, type LookupKind, type Stage } from "../shared/stages";
+import { hasFutureAction, planActionChoices, trialDetailsReady, trialOfficeDraft } from "../shared/form";
+import { PROGRESS_LABEL, milestoneLines, nextProgressLabel, progressActionForTarget, progressChoices, type ProgressAction } from "../shared/progress";
+import { CHANCES, CLOSE_CHANCES, LOOKUP_KINDS, LOOKUP_LABEL, NEXT_ACTION_LABEL, OPEN_STAGES, chanceLabel, stageHistoryText, stageLabel, type LookupKind } from "../shared/stages";
 
 type View = "board" | "today" | "customers" | "prices" | "settings" | "bin";
 
@@ -82,7 +83,7 @@ export function App() {
   const [deal, setDeal] = useState<Deal | null>(null);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
-  const [stageAsk, setStageAsk] = useState<{ mode: "loss" | "return" | "chance" | "sale" | "saleWait" | "offer" | "probe" | "probeWait" | "qualify" | "device"; id: string; name: string; open: boolean } | null>(null);
+  const [progress, setProgress] = useState<{ id: string; action?: ProgressAction; uid?: string } | null>(null);
   const [binAsk, setBinAsk] = useState<{ id: string; name: string } | null>(null);
   const [pipeAsk, setPipeAsk] = useState<{ id: string; name: string } | null>(null);
   const [customerTick, setCustomerTick] = useState(0);
@@ -145,53 +146,6 @@ export function App() {
     return next;
   }, [refresh]);
 
-  const askMove = useCallback((id: string, name: string, from: string, to: string, open = true) => {
-    if (to === from) return;
-    if (to === "NOSALE") {
-      setStageAsk({ mode: "loss", id, name, open });
-      return;
-    }
-    if (from === "NOSALE") {
-      setStageAsk({ mode: "return", id, name, open });
-      return;
-    }
-    if (to === "SALE") {
-      setStageAsk({ mode: from === "DECIDE" || from === "SALE" ? "sale" : "saleWait", id, name, open });
-      return;
-    }
-    if ((from === "OFFER" || from === "PROBE") && to === "DECIDE") {
-      setStageAsk({ mode: "chance", id, name, open });
-      return;
-    }
-    if ((to === "OFFER" || to === "PROBE") && deviceMissing(id)) {
-      setStageAsk({ mode: "device", id, name, open });
-      return;
-    }
-    if (to === "OFFER" && from === "NEW") {
-      setStageAsk({ mode: "qualify", id, name, open });
-      return;
-    }
-    if (from === "QUAL" && to === "OFFER") {
-      setStageAsk({ mode: "offer", id, name, open });
-      return;
-    }
-    if (to === "PROBE") {
-      const row = deal?.id === id ? deal : deals.find((item) => item.id === id);
-      const ready = Boolean(row?.probeAt) && (row?.deviceSource === "stock" || row?.deviceSource === "delivery") && !deviceMissing(id);
-      setStageAsk({ mode: ready ? "probe" : "probeWait", id, name, open });
-      return;
-    }
-    void patchDeal(id, { stage: to }, open);
-  }, [patchDeal, deal, deals]);
-
-  function deviceMissing(id: string) {
-    if (deal?.id === id) {
-      const products = deal.products ?? [];
-      return products.length === 0 || products.some((product) => !product.devicePresetId);
-    }
-    return !deals.find((item) => item.id === id)?.productName;
-  }
-
   useEffect(() => {
     let armed = false;
     let timer = 0;
@@ -228,13 +182,14 @@ export function App() {
       if (key === "d") planRef.current?.();
       if ("12345".includes(key) && deal) {
         const stage = OPEN_STAGES[Number(key) - 1];
-        if (stage) askMove(deal.id, deal.name, deal.stage, stage);
+        const action = stage ? progressActionForTarget(deal, stage) : null;
+        if (action) setProgress({ id: deal.id, action });
       }
       event.preventDefault();
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [deal, askMove]);
+  }, [deal]);
 
   if (authed === null) return <p className="page">Laden…</p>;
   if (!authed) return <Login onSuccess={() => setAuthed(true)} />;
@@ -256,7 +211,7 @@ export function App() {
           onPrices={() => tryLeaveRef.current(() => { setDeal(null); setView("prices"); })}
           onPractice={() => setShowOpen(true)}
         />
-        <button className="ghost" onClick={() => setSearchOpen(true)}>Suche</button>
+        <button className="secondary" onClick={() => setSearchOpen(true)}>Suche</button>
         <CogMenu
           active={(view === "settings" || view === "bin") && !deal}
           onSettings={() => tryLeaveRef.current(() => { setDeal(null); setView("settings"); })}
@@ -275,7 +230,7 @@ export function App() {
           planRef={planRef}
           onChange={setDeal}
           onPatch={(body) => patchDeal(deal.id, body)}
-          onStage={(stage) => askMove(deal.id, deal.name, deal.stage, stage)}
+          onProgress={(action, uid) => setProgress({ id: deal.id, action, uid })}
           onClose={() => setDeal(null)}
           onLeavePipeline={() => setPipeAsk({ id: deal.id, name: deal.name })}
           onReturnPipeline={async () => {
@@ -291,7 +246,7 @@ export function App() {
           tryLeaveRef={tryLeaveRef}
         />
       ) : view === "board" ? (
-        <Board deals={deals} showClosed={showClosed} onToggleClosed={() => setShowClosed((value) => !value)} onOpen={(id) => void openDeal(id)} onMove={(id, stage) => { const row = deals.find((item) => item.id === id); if (row) askMove(id, row.name, row.stage, stage, false); }} />
+        <Board deals={deals} showClosed={showClosed} onToggleClosed={() => setShowClosed((value) => !value)} onOpen={(id) => void openDeal(id)} onMove={(id, stage) => { const row = deals.find((item) => item.id === id); const action = row ? progressActionForTarget(row, stage) : null; if (action) setProgress({ id, action }); }} />
       ) : view === "today" ? (
         <Calendar onOpen={(id) => void openDeal(id)} />
       ) : view === "customers" ? (
@@ -330,40 +285,18 @@ export function App() {
       )}
       {exportOpen && <ExportList onClose={() => setExportOpen(false)} />}
       {searchOpen && <Search onClose={() => setSearchOpen(false)} onOpen={(id) => void openDeal(id)} />}
-      {stageAsk && (
-        <StageAsk
-          mode={stageAsk.mode}
-          name={stageAsk.name}
-          onClose={() => setStageAsk(null)}
-          onLoss={(reason) => {
-            const asked = stageAsk;
-            setStageAsk(null);
-            void patchDeal(asked.id, { stage: "NOSALE", lossReason: reason }, asked.open);
-          }}
-          onReturn={(choice) => {
-            const asked = stageAsk;
-            setStageAsk(null);
-            void patchDeal(asked.id, { stage: "QUAL", nosaleChoice: choice }, asked.open);
-          }}
-          onChance={(chance) => {
-            const asked = stageAsk;
-            setStageAsk(null);
-            void patchDeal(asked.id, { stage: "DECIDE", chance }, asked.open);
-          }}
-          onSale={() => {
-            const asked = stageAsk;
-            setStageAsk(null);
-            void patchDeal(asked.id, { stage: "SALE", signed: true }, asked.open);
-          }}
-          onOffer={() => {
-            const asked = stageAsk;
-            setStageAsk(null);
-            void patchDeal(asked.id, { stage: "OFFER" }, asked.open);
-          }}
-          onProbe={() => {
-            const asked = stageAsk;
-            setStageAsk(null);
-            void patchDeal(asked.id, { stage: "PROBE" }, asked.open);
+      {progress && (
+        <ProgressDialog
+          dealId={progress.id}
+          presets={presets}
+          settings={meta.settings}
+          initial={progress.action}
+          planUid={progress.uid}
+          onClose={() => setProgress(null)}
+          onSaved={(next) => {
+            setProgress(null);
+            if (deal?.id === next.id) setDeal(next);
+            void refresh();
           }}
         />
       )}
@@ -385,7 +318,7 @@ export function App() {
             <h2>Aus der Pipeline nehmen</h2>
             <p>{askedName(pipeAsk.name)} bleibt unter Kunden. Die Pipeline zeigt diesen Vorgang nicht mehr.</p>
             <div className="actions">
-              <button type="button" className="ghost" onClick={() => setPipeAsk(null)}>Abbrechen</button>
+              <button type="button" className="secondary" onClick={() => setPipeAsk(null)}>Abbrechen</button>
               <button type="submit" className="primary">Aus der Pipeline nehmen</button>
             </div>
           </form>
@@ -413,7 +346,7 @@ export function App() {
             <h2>Zum Löschen vormerken</h2>
             <p>{askedName(binAsk.name)} wird als Kunde in den Papierkorb gelegt. Die Daten bleiben gespeichert und werden nicht gelöscht.</p>
             <div className="actions">
-              <button type="button" className="ghost" onClick={() => setBinAsk(null)}>Abbrechen</button>
+              <button type="button" className="secondary" onClick={() => setBinAsk(null)}>Abbrechen</button>
               <button type="submit" className="primary">In den Papierkorb</button>
             </div>
           </form>
@@ -423,30 +356,89 @@ export function App() {
   );
 }
 
-function StageAsk({
-  mode,
-  name,
+function ProgressDialog({
+  dealId,
+  presets,
+  settings,
+  initial,
+  planUid,
   onClose,
-  onLoss,
-  onReturn,
-  onChance,
-  onSale,
-  onOffer,
-  onProbe,
+  onSaved,
 }: {
-  mode: "loss" | "return" | "chance" | "sale" | "saleWait" | "offer" | "probe" | "probeWait" | "qualify" | "device";
-  name: string;
+  dealId: string;
+  presets: DevicePreset[];
+  settings: Meta["settings"];
+  initial?: ProgressAction;
+  planUid?: string;
   onClose: () => void;
-  onLoss: (reason: string) => void;
-  onReturn: (choice: "new" | "revert") => void;
-  onChance: (chance: number) => void;
-  onSale: () => void;
-  onOffer: () => void;
-  onProbe: () => void;
+  onSaved: (deal: Deal) => void;
 }) {
-  const [reason, setReason] = useState("");
-  const [chance, setChance] = useState<number | null>(null);
+  const [deal, setDeal] = useState<Deal | null>(null);
+  const [action, setAction] = useState<ProgressAction | "">(initial ?? "");
+  const [followUpDate, setFollowUpDate] = useState("");
+  const [trialDate, setTrialDate] = useState(todayIso());
+  const [trialTime, setTrialTime] = useState("09:00");
+  const [trialDevice, setTrialDevice] = useState("");
+  const [trialSource, setTrialSource] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const [note, setNote] = useState("");
   const [signed, setSigned] = useState(false);
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState("");
+  const [office, setOffice] = useState<Deal | null>(null);
+  useEffect(() => {
+    api<Deal>(`/api/deals/${dealId}`).then((next) => {
+      setDeal(next);
+      const choices = progressChoices(next);
+      setAction((current) => current && choices.includes(current) ? current : choices[0] ?? "");
+      setTrialDevice((next.products ?? []).find((product) => product.devicePresetId)?.devicePresetId ?? next.devicePresetId ?? "");
+      setFollowUpDate(daysFromToday(settings.followUpDays));
+    }).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Der Vorgang konnte nicht geladen werden."));
+  }, [dealId, settings.followUpDays]);
+  const choices = deal ? progressChoices(deal) : [];
+  const closeout = deal ? nextProgressLabel(deal) === "Abschluss dokumentieren" : false;
+  const ready = Boolean(action)
+    && (action !== "offer" && action !== "verbal" || Boolean(followUpDate))
+    && (action !== "trial" || Boolean(trialDate && trialTime && trialDevice && (trialSource === "stock" || trialSource === "delivery")))
+    && (action !== "accept" || confirmed)
+    && (action !== "sale" || (closeout ? deal?.docOffer === 1 : signed))
+    && (action !== "loss" || Boolean(reason.trim()));
+  if (office) {
+    const draft = trialOfficeDraft({
+      address: settings.offerRequestTo,
+      name: office.name,
+      practice: office.practice,
+      street: office.street,
+      city: office.city,
+      phone: office.phone,
+      email: office.email,
+      device: office.productName || "Kein Gerät ausgewählt",
+      probeAt: office.probeAt ?? "",
+      source: office.deviceSource ?? "",
+    });
+    return (
+      <div className="modal-back" onMouseDown={() => onSaved(office)}>
+        <form className="modal" onMouseDown={(event) => event.stopPropagation()} onSubmit={(event) => event.preventDefault()}>
+          <h2>Backoffice informieren</h2>
+          <p>Die Probestellung ist gespeichert. Der Entwurf öffnet sich in der Mail und wird nicht als gesendet gespeichert.</p>
+          {"error" in draft && <p className="error">{draft.error}</p>}
+          <div className="actions">
+            <button type="button" className="secondary" onClick={() => onSaved(office)}>Schließen</button>
+            <button
+              type="button"
+              className="primary"
+              onClick={() => {
+                if ("error" in draft) return;
+                officeMailto(settings.offerRequestTo.trim(), draft.subject, draft.body.split("\n"));
+              }}
+            >
+              Backoffice informieren
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
   return (
     <div className="modal-back" onMouseDown={onClose}>
       <form
@@ -454,113 +446,100 @@ function StageAsk({
         onMouseDown={(event) => event.stopPropagation()}
         onSubmit={(event) => {
           event.preventDefault();
-          if (mode === "loss" && reason.trim()) onLoss(reason.trim());
+          if (!ready || !action) return;
+          setError("");
+          void api<Deal>(`/api/deals/${dealId}/progress`, {
+            method: "POST",
+            body: JSON.stringify({
+              action,
+              uid: planUid,
+              followUpDate: action === "offer" || action === "verbal" ? followUpDate : undefined,
+              note: action === "accept" || action === "trial" ? note.trim() : undefined,
+              confirmed: action === "accept" ? true : undefined,
+              signed: action === "sale" && !closeout ? true : undefined,
+              lossReason: action === "loss" ? reason.trim() : undefined,
+              trial: action === "trial" ? { date: trialDate, time: trialTime, devicePresetId: trialDevice, source: trialSource } : undefined,
+            }),
+          }).then((next) => {
+            if (action === "trial") setOffice(next);
+            else onSaved(next);
+          }).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Der Vorgang konnte nicht fortgesetzt werden."));
         }}
       >
-        {mode === "device" ? (
-          <>
-            <h2>Kein Gerät ausgewählt</h2>
-            <p>{name} braucht ein Gerät, bevor ein Angebot oder eine Probestellung entsteht.</p>
-            <div className="actions">
-              <button type="button" className="ghost" onClick={onClose}>Schließen</button>
-            </div>
-          </>
-        ) : mode === "offer" ? (
-          <>
-            <h2>Angebot versendet</h2>
-            <p>{name} wird auf Angebot versendet gesetzt.</p>
-            <div className="actions">
-              <button type="button" className="ghost" onClick={onClose}>Abbrechen</button>
-              <button type="button" className="primary" onClick={onOffer}>Angebot versendet</button>
-            </div>
-          </>
-        ) : mode === "qualify" ? (
-          <>
-            <h2>Zuerst qualifizieren</h2>
-            <p>{name} wird qualifiziert, bevor ein Angebot entsteht.</p>
-            <div className="actions">
-              <button type="button" className="ghost" onClick={onClose}>Schließen</button>
-            </div>
-          </>
-        ) : mode === "probeWait" ? (
-          <>
-            <h2>Termin und Gerät</h2>
-            <p>{name} braucht einen Probestellungstermin und eine Geräteherkunft. Beides muss zusammenpassen.</p>
-            <div className="actions">
-              <button type="button" className="ghost" onClick={onClose}>Schließen</button>
-            </div>
-          </>
-        ) : mode === "probe" ? (
-          <>
-            <h2>Probestellung</h2>
-            <p>{name} geht in die Probestellung. Der Termin und das Gerät sind gesetzt.</p>
-            <div className="actions">
-              <button type="button" className="ghost" onClick={onClose}>Abbrechen</button>
-              <button type="button" className="primary" onClick={onProbe}>Probestellung</button>
-            </div>
-          </>
-        ) : mode === "chance" ? (
-          <>
-            <h2>Abschluss</h2>
-            <p>Chance für {name}.</p>
-            <div className="choice" role="radiogroup" aria-label="Chance">
-              {CLOSE_CHANCES.map((item) => (
-                <label key={item.chance}>
-                  <input type="radio" name="chance" checked={chance === item.chance} onChange={() => setChance(item.chance)} />
-                  {item.label}
-                </label>
-              ))}
-            </div>
-            <div className="actions">
-              <button type="button" className="ghost" onClick={onClose}>Abbrechen</button>
-              <button type="button" className="primary" disabled={chance == null} onClick={() => chance != null && onChance(chance)}>Abschluss speichern</button>
-            </div>
-          </>
-        ) : mode === "saleWait" ? (
-          <>
-            <h2>Verkauf erst im Abschluss</h2>
-            <p>{name} kann erst aus der Stufe Abschluss verkauft werden. Das unterschriebene Angebot wird dort bestätigt.</p>
-            <div className="actions">
-              <button type="button" className="ghost" onClick={onClose}>Schließen</button>
-            </div>
-          </>
-        ) : mode === "sale" ? (
-          <>
-            <h2>Verkauf</h2>
-            <p>{name} wird verkauft, wenn das unterschriebene Angebot da ist.</p>
-            <label className="check">
-              <input type="checkbox" checked={signed} onChange={(event) => setSigned(event.target.checked)} />
-              Unterschriebenes Angebot erhalten
-            </label>
-            <div className="actions">
-              <button type="button" className="ghost" onClick={onClose}>Abbrechen</button>
-              <button type="button" className="primary" disabled={!signed} onClick={onSale}>Als verkauft markieren</button>
-            </div>
-          </>
-        ) : mode === "loss" ? (
-          <>
-            <h2>Absage</h2>
-            <p>{name} wird als Absage geführt. Der Grund bleibt im Verlauf.</p>
+        <h2>Vorgang fortsetzen</h2>
+        {deal && nextProgressLabel(deal) && <p>{nextProgressLabel(deal)}</p>}
+        {!deal ? <p>Laden…</p> : (
+          <div className="choice" role="radiogroup" aria-label="Nächster Schritt">
+            {choices.map((value) => (
+              <label key={value}>
+                <input type="radio" name="progress" checked={action === value} onChange={() => setAction(value)} />
+                {PROGRESS_LABEL[value]}
+              </label>
+            ))}
+          </div>
+        )}
+        {(action === "offer" || action === "verbal") && (
+          <label>
+            Nächster Termin
+            <input type="date" value={followUpDate} onChange={(event) => setFollowUpDate(event.target.value)} required />
+          </label>
+        )}
+        {action === "trial" && (
+          <div className="grid2">
+            <label>Termin<input type="date" value={trialDate} onChange={(event) => setTrialDate(event.target.value)} required /></label>
+            <label>Uhrzeit<input type="time" value={trialTime} onChange={(event) => setTrialTime(event.target.value)} required /></label>
             <label>
-              Grund
-              <textarea value={reason} onChange={(event) => setReason(event.target.value)} required />
+              Gerät
+              <select value={trialDevice} onChange={(event) => setTrialDevice(event.target.value)} required>
+                <option value="">Kein Gerät ausgewählt</option>
+                {presets.map((item) => <option key={item.id} value={item.id}>{presetLabel(item)}</option>)}
+              </select>
             </label>
-            <div className="actions">
-              <button type="button" className="ghost" onClick={onClose}>Abbrechen</button>
-              <button type="submit" className="primary" disabled={!reason.trim()}>Absage speichern</button>
-            </div>
-          </>
-        ) : (
+            <label>
+              Herkunft
+              <select value={trialSource} onChange={(event) => setTrialSource(event.target.value)} required>
+                <option value="">Offen</option>
+                <option value="stock">Eigenes Lager</option>
+                <option value="delivery">Lieferung</option>
+              </select>
+            </label>
+            <label>
+              Notiz
+              <textarea value={note} onChange={(event) => setNote(event.target.value)} />
+            </label>
+          </div>
+        )}
+        {action === "accept" && (
           <>
-            <h2>Absage verlassen</h2>
-            <p>{name} ist abgesagt. Ein Wechsel braucht eine Entscheidung.</p>
-            <div className="actions">
-              <button type="button" className="ghost" onClick={onClose}>Abbrechen</button>
-              <button type="button" className="ghost" onClick={() => onReturn("revert")}>Absage zurücknehmen</button>
-              <button type="button" className="primary" onClick={() => onReturn("new")}>Neuer Lead</button>
-            </div>
+            <label className="check">
+              <input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />
+              Angebot angenommen
+            </label>
+            <label>
+              Notiz
+              <textarea value={note} onChange={(event) => setNote(event.target.value)} />
+            </label>
           </>
         )}
+        {action === "sale" && (closeout ? (
+          deal?.docOffer === 1 ? null : <p className="error">Unterschriebenes Angebot fehlt</p>
+        ) : (
+          <label className="check">
+            <input type="checkbox" checked={signed} onChange={(event) => setSigned(event.target.checked)} />
+            Unterschriebenes Angebot erhalten
+          </label>
+        ))}
+        {action === "loss" && (
+          <label>
+            Grund
+            <textarea value={reason} onChange={(event) => setReason(event.target.value)} required />
+          </label>
+        )}
+        {error && <p className="error">{error}</p>}
+        <div className="actions">
+          <button type="button" className="secondary" onClick={onClose}>Abbrechen</button>
+          <button type="submit" className="primary" disabled={!ready}>Speichern</button>
+        </div>
       </form>
     </div>
   );
@@ -603,7 +582,7 @@ function ToolsMenu({ active, onPrices, onPractice }: { active: boolean; onPrices
   }, [open]);
   return (
     <div className="menu" ref={box}>
-      <button type="button" className={active || open ? "active" : ""} aria-expanded={open} onClick={() => setOpen((value) => !value)}>Tools</button>
+      <button type="button" className={active || open ? "secondary active" : "secondary"} aria-expanded={open} onClick={() => setOpen((value) => !value)}>Tools</button>
       {open && (
         <div className="menu-pop">
           <button type="button" onClick={() => { setOpen(false); onPrices(); }}>Angebotsrechner</button>
@@ -698,7 +677,7 @@ function QuietLeads({ deals, onOpen }: { deals: Deal[]; onOpen: (id: string) => 
     <div className="quiet">
       <span>Ohne nächsten Schritt</span>
       {quiet.map((deal) => (
-        <button type="button" key={deal.id} className="ghost" onClick={() => onOpen(deal.id)}>
+        <button type="button" key={deal.id} className="secondary" onClick={() => onOpen(deal.id)}>
           {deal.name}
           <small>{[!deal.productName && "Kein Gerät", deal.plan?.status !== "CONFIRMED" && "Keine Aktion"].filter(Boolean).join(" · ")}</small>
         </button>
@@ -761,15 +740,15 @@ function Board({
 
   return (
     <div>
-      <div className="page" style={{ paddingBottom: 0 }}>
-        <button className="ghost" onClick={onToggleClosed}>{showClosed ? "Nur offene Stufen" : "Verkauf und Absage zeigen"}</button>
+      <div className="page board-head">
+        <button className="secondary" onClick={onToggleClosed}>{showClosed ? "Nur offene Stufen" : "Verkauf und Absage zeigen"}</button>
         <QuietLeads deals={deals} onOpen={onOpen} />
       </div>
-      <div className="board" style={{ gridTemplateColumns: `repeat(${stages.length}, minmax(180px, 1fr))` }}>
+      <div className="board" style={{ "--columns": stages.length } as CSSProperties}>
         {stages.map((stage) => (
           <section key={stage} className={hot === stage ? "column hot" : "column"} data-stage={stage}>
             <h2>
-              {STAGE_LABEL[stage as Stage]}
+              {stageLabel(stage)}
               <small>{columnTotal(deals.filter((deal) => deal.stage === stage))}</small>
             </h2>
             {deals.filter((deal) => deal.stage === stage).map((deal) => (
@@ -793,6 +772,11 @@ function Board({
                 <button type="button" className="text-link" onClick={(event) => { event.stopPropagation(); onOpen(deal.id); }}>{deal.name}</button>
                 <span>{deal.practice || deal.city || "Ohne Praxis"}</span>
                 <small>{deal.productName || "Kein Gerät ausgewählt"}</small>
+                {deal.stage !== "NEW" && deal.stage !== "QUAL" && (
+                  <small className="milestones">
+                    {milestoneLines(deal).map((line) => <span key={line}>{line}</span>)}
+                  </small>
+                )}
               </article>
             ))}
           </section>
@@ -870,10 +854,10 @@ function Calendar({ onOpen }: { onOpen: (id: string) => void }) {
   return (
     <div className="page calendar">
       <div className="cal-head">
-        <button type="button" className="ghost" onClick={() => shift(-1)}>Vorheriger Monat</button>
+        <button type="button" className="secondary" onClick={() => shift(-1)}>Vorheriger Monat</button>
         <h1>{monthLabel(cursor.year, cursor.month)}</h1>
-        <button type="button" className="ghost" onClick={() => shift(1)}>Nächster Monat</button>
-        <button type="button" className="ghost" onClick={() => setCursor({ year: now.getFullYear(), month: now.getMonth() })}>Heute</button>
+        <button type="button" className="secondary" onClick={() => shift(1)}>Nächster Monat</button>
+        <button type="button" className="secondary" onClick={() => setCursor({ year: now.getFullYear(), month: now.getMonth() })}>Heute</button>
       </div>
       {error && <p className="error">{error}</p>}
       {overdue.length > 0 && (
@@ -923,7 +907,7 @@ function Bin({ onOpen }: { onOpen: (id: string) => void }) {
   return (
     <div className="page">
       <h1>Papierkorb</h1>
-      <p style={{ color: "var(--muted)", margin: "0.4rem 0 0.8rem" }}>
+      <p className="help">
         Diese Kunden sind zum Entfernen vorgemerkt. Sie bleiben gespeichert.
       </p>
       {error && <p className="error">{error}</p>}
@@ -938,7 +922,7 @@ function Bin({ onOpen }: { onOpen: (id: string) => void }) {
             <span>{deDateTime(deal.binnedAt)}</span>
             <button
               type="button"
-              className="ghost"
+              className="secondary"
               onClick={() => {
                 api<Deal>(`/api/deals/${deal.id}/restore`, { method: "POST" })
                   .then(() => load())
@@ -963,7 +947,7 @@ function Customers({ tick, onOpen, onFlag }: { tick: number; onOpen: (id: string
   return (
     <div className="page">
       <h1>Kunden</h1>
-      <p style={{ color: "var(--muted)", margin: "0.4rem 0 0.8rem" }}>
+      <p className="help">
         {sorted.length === 1 ? "1 Kunde, offene und abgeschlossene." : `${sorted.length} Kunden, offene und abgeschlossene.`}
       </p>
       <div className="list">
@@ -975,7 +959,7 @@ function Customers({ tick, onOpen, onFlag }: { tick: number; onOpen: (id: string
               <small>{[deal.practice, deal.city].filter(Boolean).join(" · ")}</small>
             </button>
             <span>{deal.productName || "Kein Gerät"}</span>
-            <span>{deal.offPipelineAt ? "Nicht in der Pipeline" : (STAGE_LABEL[deal.stage as Stage] ?? deal.stage)}</span>
+            <span>{deal.offPipelineAt ? "Nicht in der Pipeline" : stageLabel(deal.stage)}</span>
             <span onClick={(event) => event.stopPropagation()}>
               <TrashButton ask={false} label="Zum Löschen vormerken" onClick={() => onFlag(deal)} />
             </span>
@@ -1158,10 +1142,10 @@ function Capture({
           onChange={(event) => void onCard(event.target.files?.[0])}
         />
         <div className="actions">
-          <button type="button" className="ghost" disabled={reading} onClick={() => cardRef.current?.click()}>Visitenkarte lesen</button>
-          <button type="button" className="ghost" onClick={() => fill(draft.text)}>Felder aus dem Text füllen</button>
+          <button type="button" className="secondary" disabled={reading} onClick={() => cardRef.current?.click()}>Visitenkarte lesen</button>
+          <button type="button" className="secondary" onClick={() => fill(draft.text)}>Felder aus dem Text füllen</button>
           <button type="submit" className="primary" onClick={() => { if (dupHits.length) skipDup.current = true; }}>{dupHits.length ? "Trotzdem anlegen" : "Als Neu anlegen"}</button>
-          <button type="button" className="ghost" onClick={onClose}>Schließen</button>
+          <button type="button" className="secondary" onClick={onClose}>Schließen</button>
         </div>
       </form>
     </div>
@@ -1214,9 +1198,9 @@ function ExportList({ onClose }: { onClose: () => void }) {
         <pre className="doc">{text}</pre>
         <div className="actions export-controls">
           <button type="button" className="primary" onClick={() => void forwardText(text)}>Weiterleiten</button>
-          <button type="button" className="ghost" onClick={() => downloadText(text)}>Datei speichern</button>
-          <button type="button" className="ghost" onClick={() => window.print()}>Drucken</button>
-          <button type="button" className="ghost" onClick={onClose}>Schließen</button>
+          <button type="button" className="secondary" onClick={() => downloadText(text)}>Datei speichern</button>
+          <button type="button" className="secondary" onClick={() => window.print()}>Drucken</button>
+          <button type="button" className="secondary" onClick={onClose}>Schließen</button>
         </div>
       </div>
     </div>
@@ -1267,6 +1251,35 @@ function Search({ onClose, onOpen }: { onClose: () => void; onOpen: (id: string)
           </button>
         ))}
       </div>
+    </div>
+  );
+}
+
+const CONTACT_FIELDS = [
+  ["name", "Name"],
+  ["practice", "Praxis"],
+  ["street", "Straße"],
+  ["city", "Ort"],
+  ["phone", "Telefon"],
+  ["email", "E-Mail"],
+  ["leadDate", "Eingang"],
+  ["capturedPlace", "Erfasst in"],
+] as const satisfies readonly (readonly [keyof LeadForm, string])[];
+
+function contactText(key: (typeof CONTACT_FIELDS)[number][0], form: LeadForm) {
+  if (key === "leadDate") return deDate(form.leadDate);
+  return form[key];
+}
+
+function lookupName(options: { id: string; name: string }[] | undefined, id: string) {
+  return options?.find((option) => option.id === id)?.name ?? "";
+}
+
+function MetaValue({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="meta-value">
+      <span>{label}</span>
+      <strong>{value || "—"}</strong>
     </div>
   );
 }
@@ -1337,11 +1350,11 @@ function PlanModal({
             .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Die Aktion konnte nicht geplant werden."));
         }}
       >
-        <h2>{plan ? "Aktion bearbeiten" : "Aktion planen"}</h2>
-        <p>Was als Nächstes passiert und wann.</p>
+        <h2>{plan ? "Aktion bearbeiten" : "Erinnerung planen"}</h2>
+        <p>{plan ? "Datum und Art der bestehenden Aktion." : "Kontakt oder Warten, mit Datum und Uhrzeit."}</p>
         <div className="actions">
-          {planActionChoices(deal.stage, plan?.action).map((value) => (
-            <button type="button" key={value} className={action === value ? "primary" : "ghost"} onClick={() => setAction(value)}>
+          {planActionChoices(plan?.action).map((value) => (
+            <button type="button" key={value} className={action === value ? "secondary is-selected" : "secondary"} onClick={() => setAction(value)}>
               {NEXT_ACTION_LABEL[value]}
             </button>
           ))}
@@ -1358,7 +1371,7 @@ function PlanModal({
         </div>
         {error && <p className="error">{error}</p>}
         <div className="actions">
-          <button type="button" className="ghost" onClick={onClose}>Abbrechen</button>
+          <button type="button" className="secondary" onClick={onClose}>Abbrechen</button>
           <button type="submit" className="primary">Aktion speichern</button>
         </div>
       </form>
@@ -1393,7 +1406,7 @@ function processMeta(entries: LogRow[], device: string | null, reason: string, i
 }
 
 function stageText(body: string) {
-  return body.split(" → ").map((code) => STAGE_LABEL[code as Stage] ?? code).join(" → ");
+  return stageHistoryText(body);
 }
 
 function stagePath(entries: LogRow[]) {
@@ -1451,7 +1464,7 @@ function LogArticles({ entries, onChange }: { entries: LogRow[]; onChange: (deal
   ));
 }
 
-function DealView({
+export function DealView({
   deal,
   meta,
   presets,
@@ -1459,7 +1472,7 @@ function DealView({
   planRef,
   onChange,
   onPatch,
-  onStage,
+  onProgress,
   onClose,
   onLeavePipeline,
   onReturnPipeline,
@@ -1473,7 +1486,7 @@ function DealView({
   planRef: RefObject<(() => void) | null>;
   onChange: (deal: Deal) => void;
   onPatch: (body: Record<string, unknown>) => Promise<Deal>;
-  onStage: (stage: string) => void;
+  onProgress: (action?: ProgressAction, uid?: string) => void;
   onClose: () => void;
   onLeavePipeline: () => void;
   onReturnPipeline: () => Promise<void>;
@@ -1484,6 +1497,7 @@ function DealView({
   const [offerTick, setOfferTick] = useState(0);
   const [baseline, setBaseline] = useState(() => leadForm(deal));
   const [form, setForm] = useState(() => leadForm(deal));
+  const [editing, setEditing] = useState(false);
   const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
   const [planEdit, setPlanEdit] = useState<DealPlan | null>(null);
   const [planOpen, setPlanOpen] = useState(false);
@@ -1492,7 +1506,6 @@ function DealView({
   const [saveError, setSaveError] = useState("");
   const [dupHits, setDupHits] = useState<{ id: string; name: string; where: string }[]>([]);
   const [probeError, setProbeError] = useState("");
-  const [officePrompt, setOfficePrompt] = useState(false);
   const [officeAsk, setOfficeAsk] = useState<null | "exchange" | "pickup">(null);
   const [pickupDate, setPickupDate] = useState(daysFromToday(1));
   const confirmed = deal.qualified === 1;
@@ -1501,7 +1514,9 @@ function DealView({
     const next = leadForm(deal);
     setBaseline(next);
     setForm(next);
+    setEditing(false);
     setSaveError("");
+    setDupHits([]);
     setPendingLeave(null);
   }, [deal.id]);
   useEffect(() => {
@@ -1622,11 +1637,24 @@ function DealView({
       const saved = leadForm(next);
       setBaseline(saved);
       setForm(saved);
+      setEditing(false);
       return true;
     } catch (reason) {
       setSaveError(reason instanceof Error ? reason.message : "Die Änderungen konnten nicht gespeichert werden.");
       return false;
     }
+  }
+  function startEdit() {
+    setForm(baseline);
+    setSaveError("");
+    setDupHits([]);
+    setEditing(true);
+  }
+  function cancelEdit() {
+    setForm(baseline);
+    setSaveError("");
+    setDupHits([]);
+    setEditing(false);
   }
   useLayoutEffect(() => {
     tryLeaveRef.current = (action) => {
@@ -1642,6 +1670,7 @@ function DealView({
   });
   useLayoutEffect(() => {
     planRef.current = () => {
+      if (hasFutureAction(deal.plans ?? [], todayIso())) return;
       setPlanEdit(null);
       setPlanOpen(true);
     };
@@ -1675,60 +1704,82 @@ function DealView({
             const openIndex = OPEN_STAGES.indexOf(deal.stage as (typeof OPEN_STAGES)[number]);
             const done = deal.stage === "SALE" || (openIndex >= 0 && index < openIndex);
             return (
-              <button type="button" key={stage} className={current ? "current" : done ? "done" : ""} aria-current={current ? "step" : undefined} onClick={() => onStage(stage)}>
-                {STAGE_LABEL[stage]}
-              </button>
+              <span key={stage} className={current ? "current" : done ? "done" : ""} aria-current={current ? "step" : undefined}>
+                {stageLabel(stage)}
+              </span>
             );
           })}
         </div>
+        {deal.stage !== "NEW" && deal.stage !== "QUAL" && (
+          <p className="milestones">{milestoneLines(deal).map((line) => <span key={line}>{line}</span>)}</p>
+        )}
         <div className="actions lead-actions">
           <div className="lead-actions-side">
-            <button type="button" className="ghost" onClick={() => tryLeaveRef.current(onClose)}>Zurück</button>
-            <button type="button" className="primary" disabled={!dirty} onClick={() => void saveLead()}>Speichern</button>
-            {dupHits.length > 0 && <button type="button" className="ghost" onClick={() => void saveLead(true)}>Trotzdem speichern</button>}
+            <button type="button" className="secondary" onClick={() => tryLeaveRef.current(onClose)}>Zurück</button>
           </div>
           <div className="lead-actions-side">
-            {saleVisible(deal.stage) && (
-              <button type="button" className={deal.stage === "SALE" ? "primary" : "ghost"} onClick={() => onStage("SALE")}>Verkauf</button>
-            )}
-            <button type="button" className={deal.stage === "NOSALE" ? "primary" : "ghost"} onClick={() => onStage("NOSALE")}>Absage</button>
             {deal.binnedAt ? (
-              <button type="button" className="ghost" onClick={() => void onRestore()}>Wiederherstellen</button>
+              <button type="button" className="secondary" onClick={() => void onRestore()}>Wiederherstellen</button>
             ) : deal.offPipelineAt ? (
-              <button type="button" className="ghost" onClick={() => void onReturnPipeline()}>In die Pipeline</button>
+              <button type="button" className="secondary" onClick={() => void onReturnPipeline()}>In die Pipeline</button>
             ) : (
-              <button type="button" className="ghost" onClick={onLeavePipeline}>Aus der Pipeline</button>
+              <button type="button" className="secondary" onClick={onLeavePipeline}>Aus der Pipeline</button>
             )}
           </div>
         </div>
         {deal.binnedAt && <p className="bin-note">Dieser Kunde liegt im Papierkorb und ist zum Entfernen vorgemerkt.</p>}
         {deal.offPipelineAt && !deal.binnedAt && <p className="bin-note">Nicht in der Pipeline. Der Kunde bleibt gespeichert.</p>}
         <div className="deal-head">
-          <h1>{form.name || "Lead"}</h1>
+          <h1>{baseline.name || "Lead"}</h1>
         </div>
         <p className="contact-links">
-          {form.phone ? <a href={`tel:${form.phone}`}>{form.phone}</a> : <span>Kein Telefon</span>}
-          {whatsAppHref(form.phone) && <a href={whatsAppHref(form.phone)} target="_blank" rel="noreferrer">WhatsApp</a>}
-          {form.email ? <a href={`mailto:${form.email}`}>{form.email}</a> : <span>Keine E-Mail</span>}
+          {baseline.phone ? <a href={`tel:${baseline.phone}`}>{baseline.phone}</a> : <span>Kein Telefon</span>}
+          {whatsAppHref(baseline.phone) && <a href={whatsAppHref(baseline.phone)} target="_blank" rel="noreferrer">WhatsApp</a>}
+          {baseline.email ? <a href={`mailto:${baseline.email}`}>{baseline.email}</a> : <span>Keine E-Mail</span>}
         </p>
         <h2>Kontakt</h2>
-        <div className="grid2">
-          <label>Name<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
-          <label>Praxis<input value={form.practice} onChange={(event) => setForm({ ...form, practice: event.target.value })} /></label>
-          <label>Straße<input value={form.street} onChange={(event) => setForm({ ...form, street: event.target.value })} /></label>
-          <label>Ort<input value={form.city} onChange={(event) => setForm({ ...form, city: event.target.value })} /></label>
-          <label>Telefon<input value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} /></label>
-          <label>E-Mail<input value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} /></label>
-          <label>
-            Eingang
-            <input type="date" value={form.leadDate} onChange={(event) => setForm({ ...form, leadDate: event.target.value })} />
-          </label>
-          <label>Erfasst in<input value={form.capturedPlace} onChange={(event) => setForm({ ...form, capturedPlace: event.target.value })} /></label>
+        <div className="actions">
+          {editing ? (
+            <>
+              <button type="button" className="primary" onClick={() => void saveLead()}>Änderungen speichern</button>
+              <button type="button" className="secondary" onClick={cancelEdit}>Abbrechen</button>
+              {dupHits.length > 0 && <button type="button" className="secondary" onClick={() => void saveLead(true)}>Trotzdem speichern</button>}
+            </>
+          ) : (
+            <button type="button" className="secondary" onClick={startEdit}>Kontakt bearbeiten</button>
+          )}
         </div>
         {saveError && <p className="error">{saveError}</p>}
+        {editing ? (
+          <div className="grid2">
+            {CONTACT_FIELDS.map(([key, label]) => (
+              <label key={key}>
+                {label}
+                <input
+                  type={key === "leadDate" ? "date" : "text"}
+                  value={form[key]}
+                  onChange={(event) => setForm({ ...form, [key]: event.target.value })}
+                />
+              </label>
+            ))}
+          </div>
+        ) : (
+          <dl className="meta-read">
+            {CONTACT_FIELDS.map(([key, label]) => (
+              <div key={key}>
+                <dt>{label}</dt>
+                <dd>{contactText(key, baseline) || "—"}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
         <h2>Einordnung</h2>
         <div className="grid2">
-          <SelectField label="Chance" value={form.chance} options={CHANCES.map((value) => ({ id: String(value), name: chanceLabel(value) }))} onSave={(chance) => { setForm({ ...form, chance }); return Promise.resolve(); }} />
+          {editing ? (
+            <SelectField label="Chance" value={form.chance} options={CHANCES.map((value) => ({ id: String(value), name: chanceLabel(value) }))} onSave={(chance) => { setForm({ ...form, chance }); return Promise.resolve(); }} />
+          ) : (
+            <MetaValue label="Chance" value={baseline.chance ? chanceLabel(Number(baseline.chance)) : ""} />
+          )}
           {(deal.products?.length ? deal.products : [{ id: "slot-1", dealId: deal.id, devicePresetId: deal.devicePresetId, sort: 1 }]).map((product, index) => (
             <label key={product.id}>
               Produkt {index + 1}
@@ -1752,19 +1803,30 @@ function DealView({
               </span>
             </label>
           ))}
-          <div className="actions" style={{ gridColumn: "1 / -1" }}>
+          <div className="actions span-all">
             <button
               type="button"
-              className="ghost"
+              className="secondary"
               onClick={() => api<Deal>(`/api/deals/${deal.id}/products`, { method: "POST", body: JSON.stringify({}) }).then(onChange).catch(() => undefined)}
             >
               Produkt hinzufügen
             </button>
           </div>
-          <LookupField label="Quelle" value={form.sourceId || null} options={meta.lookups.source} onSave={(sourceId) => { setForm({ ...form, sourceId: sourceId ?? "" }); return Promise.resolve(); }} />
-          <LookupField label="Zuständig" value={form.ownerId || null} options={meta.lookups.owner} onSave={(ownerId) => { setForm({ ...form, ownerId: ownerId ?? "" }); return Promise.resolve(); }} />
-          <LookupField label="Fachgebiet" value={form.specialtyId || null} options={meta.lookups.specialty} onSave={(specialtyId) => { setForm({ ...form, specialtyId: specialtyId ?? "" }); return Promise.resolve(); }} />
-          <LookupField label="Wettbewerb" value={form.competitorId || null} options={meta.lookups.competitor} onSave={(competitorId) => { setForm({ ...form, competitorId: competitorId ?? "" }); return Promise.resolve(); }} />
+          {editing ? (
+            <>
+              <LookupField label="Quelle" value={form.sourceId || null} options={meta.lookups.source} onSave={(sourceId) => { setForm({ ...form, sourceId: sourceId ?? "" }); return Promise.resolve(); }} />
+              <LookupField label="Zuständig" value={form.ownerId || null} options={meta.lookups.owner} onSave={(ownerId) => { setForm({ ...form, ownerId: ownerId ?? "" }); return Promise.resolve(); }} />
+              <LookupField label="Fachgebiet" value={form.specialtyId || null} options={meta.lookups.specialty} onSave={(specialtyId) => { setForm({ ...form, specialtyId: specialtyId ?? "" }); return Promise.resolve(); }} />
+              <LookupField label="Wettbewerb" value={form.competitorId || null} options={meta.lookups.competitor} onSave={(competitorId) => { setForm({ ...form, competitorId: competitorId ?? "" }); return Promise.resolve(); }} />
+            </>
+          ) : (
+            <>
+              <MetaValue label="Quelle" value={lookupName(meta.lookups.source, baseline.sourceId)} />
+              <MetaValue label="Zuständig" value={lookupName(meta.lookups.owner, baseline.ownerId)} />
+              <MetaValue label="Fachgebiet" value={lookupName(meta.lookups.specialty, baseline.specialtyId)} />
+              <MetaValue label="Wettbewerb" value={lookupName(meta.lookups.competitor, baseline.competitorId)} />
+            </>
+          )}
         </div>
         <h2>Verlauf</h2>
         <div className="log">
@@ -1797,7 +1859,7 @@ function DealView({
         </label>
         <div className="actions">
           <button
-            className="ghost"
+            className="secondary"
             type="button"
             onClick={() => {
               const body = note.trim();
@@ -1816,38 +1878,40 @@ function DealView({
         <h2>Aktionen</h2>
         <div className="aktion">
           <div className="aktion-buttons">
-            <button type="button" className="ghost" onClick={() => { setPlanEdit(null); setPlanOpen(true); }}>Aktion hinzufügen</button>
+            <button type="button" className="primary" onClick={() => onProgress()}>Vorgang fortsetzen</button>
             {(OPEN_STAGES as readonly string[]).includes(deal.stage) && (
-              <button type="button" className="ghost" onClick={() => setContactPlan("new")}>Kontakt dokumentieren</button>
+              <button type="button" className="secondary" onClick={() => setContactPlan("new")}>Kontakt dokumentieren</button>
             )}
-            {confirmed && <button type="button" className="ghost" onClick={() => setOfferTick((tick) => tick + 1)}>Angebot erstellen</button>}
+            {confirmed && <button type="button" className="secondary" onClick={() => setOfferTick((tick) => tick + 1)}>Angebot erstellen</button>}
             {trialDetailsReady({
               probeAt: deal.probeAt,
               deviceSource: deal.deviceSource,
               hasDevice: (deal.products ?? []).length > 0 && (deal.products ?? []).every((product) => Boolean(product.devicePresetId)),
-            }) && <button type="button" className="ghost" onClick={openTrialDraft}>Backoffice informieren</button>}
-            {confirmed && deal.stage === "PROBE" && (
-              <button type="button" className={deal.chance === 90 ? "primary" : "ghost"} onClick={() => void onPatch({ verbal: true, chance: 90 })}>Mündliche Zusage</button>
+            }) && <button type="button" className="secondary" onClick={openTrialDraft}>Backoffice informieren</button>}
+            {confirmed && (deal.trialStatus === "scheduled" || deal.trialStatus === "completed") && (
+              <button type="button" className={deal.chance === 90 ? "secondary is-selected" : "secondary"} onClick={() => void onPatch({ verbal: true, chance: 90 })}>Mündliche Zusage</button>
             )}
           </div>
+          {!hasFutureAction(deal.plans ?? [], todayIso()) && (
+            <button type="button" className="text-link reminder-link" onClick={() => { setPlanEdit(null); setPlanOpen(true); }}>Erinnerung planen</button>
+          )}
           <FollowUpActions
             key={deal.id}
             plans={deal.plans ?? []}
-            onDocument={setContactPlan}
+            onDocument={(item) => item.action === "TRIAL" ? onProgress("trial", item.uid) : setContactPlan(item)}
             onEdit={(item) => { setPlanEdit(item); setPlanOpen(true); }}
-            onAdd={() => { setPlanEdit(null); setPlanOpen(true); }}
             onRemove={setPlanRemove}
           />
-          {confirmed && (deal.stage === "PROBE" || deal.stage === "DECIDE" || deal.closeKind === "keep" || deal.closeKind === "exchange") && (
+          {confirmed && (deal.trialStatus === "scheduled" || deal.trialStatus === "completed" || deal.stage === "DECIDE" || deal.closeKind === "keep" || deal.closeKind === "exchange") && (
             <div className="aktion-buttons">
-              {deal.stage === "PROBE" && (
-                <button type="button" className="ghost" onClick={sendPapers}>Mietvertrag und Einweisung zurück</button>
+              {(deal.trialStatus === "scheduled" || deal.trialStatus === "completed") && (
+                <button type="button" className="secondary" onClick={sendPapers}>Mietvertrag und Einweisung zurück</button>
               )}
-              {(deal.stage === "PROBE" || deal.stage === "DECIDE") && (
+              {(deal.trialStatus === "scheduled" || deal.trialStatus === "completed" || deal.stage === "DECIDE") && (
                 <>
-                  <button type="button" className="ghost" onClick={() => sendOffice("keep")}>Zusage, Gerät behalten</button>
-                  <button type="button" className="ghost" onClick={() => setOfficeAsk("exchange")}>Zusage, Werksneu</button>
-                  <button type="button" className="ghost" onClick={() => deal.probeAt || deal.stage === "PROBE" ? setOfficeAsk("pickup") : sendOffice("declined")}>Angebot abgelehnt</button>
+                  <button type="button" className="secondary" onClick={() => sendOffice("keep")}>Zusage, Gerät behalten</button>
+                  <button type="button" className="secondary" onClick={() => setOfficeAsk("exchange")}>Zusage, Werksneu</button>
+                  <button type="button" className="secondary" onClick={() => deal.probeAt || deal.trialStatus === "scheduled" || deal.trialStatus === "completed" ? setOfficeAsk("pickup") : sendOffice("declined")}>Angebot abgelehnt</button>
                 </>
               )}
             </div>
@@ -1859,30 +1923,20 @@ function DealView({
               <label className="check"><input type="checkbox" checked={deal.docOffer === 1} onChange={(event) => void onPatch({ docOffer: event.target.checked })} />Unterschriebenes Angebot</label>
               <label className="check"><input type="checkbox" checked={deal.docLease === 1} onChange={(event) => void onPatch({ docLease: event.target.checked })} />Leasingvertrag mit Übernahmeerklärung</label>
               <div className="aktion-buttons">
-                <button type="button" className="ghost" disabled={deal.onSite !== 1} title={deal.onSite === 1 ? "Rechnung" : "Gerät ist nicht vor Ort"} onClick={() => sendCloseMail("invoice")}>Rechnung</button>
-                <button type="button" className="ghost" onClick={() => sendCloseMail("lease-contract")}>Leasingvertrag</button>
+                <button type="button" className="secondary" disabled={deal.onSite !== 1} title={deal.onSite === 1 ? "Rechnung" : "Gerät ist nicht vor Ort"} onClick={() => sendCloseMail("invoice")}>Rechnung</button>
+                <button type="button" className="secondary" onClick={() => sendCloseMail("lease-contract")}>Leasingvertrag</button>
               </div>
             </div>
           )}
-          {probeError && !officePrompt && <p className="error">{probeError}</p>}
+          {probeError && <p className="error">{probeError}</p>}
         </div>
       </section>
       {confirmed ? (
         <>
           <CustomerOffer deal={deal} presets={presets} settings={meta.settings} onChange={onChange} />
-          <Outbox deal={deal} followUpDays={meta.settings.followUpDays} onChange={onChange} />
+          <Outbox deal={deal} />
         </>
-      ) : (
-        <div className="actions">
-          <button
-            type="button"
-            className="primary"
-            onClick={() => void onPatch({ qualified: 1, stage: deal.stage === "NEW" ? "QUAL" : deal.stage })}
-          >
-            Als qualifiziert markieren
-          </button>
-        </div>
-      )}
+      ) : null}
       {officeAsk && (
         <div className="modal-back" onMouseDown={() => setOfficeAsk(null)}>
           <form className="modal" onMouseDown={(event) => event.stopPropagation()} onSubmit={(event) => event.preventDefault()}>
@@ -1895,7 +1949,7 @@ function DealView({
               </label>
             )}
             <div className="actions">
-              <button type="button" className="ghost" onClick={() => setOfficeAsk(null)}>Abbrechen</button>
+              <button type="button" className="secondary" onClick={() => setOfficeAsk(null)}>Abbrechen</button>
               {officeAsk === "exchange" ? (
                 <>
                   <button type="button" className="primary" onClick={() => sendOffice("exchange-stock")}>Eigenes Lager</button>
@@ -1915,36 +1969,17 @@ function DealView({
         <ContactDialog
           dealId={deal.id}
           plan={contactPlan === "new" ? null : contactPlan}
-          devices={presets.map((item) => ({ id: item.id, name: presetLabel(item) }))}
-          deviceId={(deal.products ?? []).find((product) => product.devicePresetId)?.devicePresetId ?? deal.devicePresetId ?? ""}
           lead={{
             stage: deal.stage,
             hasDevice: (deal.products ?? []).length > 0 && (deal.products ?? []).every((product) => Boolean(product.devicePresetId)),
             probeReady: Boolean(deal.probeAt) && (deal.deviceSource === "stock" || deal.deviceSource === "delivery"),
           }}
           onClose={() => setContactPlan(null)}
-          onSaved={(next, result) => {
+          onSaved={(next) => {
             setContactPlan(null);
             onChange(next);
-            if (result?.office) {
-              setProbeError("");
-              setOfficePrompt(true);
-            }
           }}
         />
-      )}
-      {officePrompt && (
-        <div className="modal-back" onMouseDown={() => setOfficePrompt(false)}>
-          <form className="modal" onMouseDown={(event) => event.stopPropagation()} onSubmit={(event) => event.preventDefault()}>
-            <h2>Backoffice informieren</h2>
-            <p>Die Probestellung ist gespeichert. Der Entwurf öffnet sich in der Mail und wird nicht als gesendet gespeichert.</p>
-            {probeError && <p className="error">{probeError}</p>}
-            <div className="actions">
-              <button type="button" className="ghost" onClick={() => { setProbeError(""); setOfficePrompt(false); }}>Schließen</button>
-              <button type="button" className="primary" onClick={openTrialDraft}>Backoffice informieren</button>
-            </div>
-          </form>
-        </div>
       )}
       {planRemove && (
         <div className="modal-back" onMouseDown={() => setPlanRemove(null)}>
@@ -1964,7 +1999,7 @@ function DealView({
             <h2>Aktion entfernen</h2>
             <p>Die geplante Aktion wird aus dem Kalender genommen. Der Lead bleibt.</p>
             <div className="actions">
-              <button type="button" className="ghost" onClick={() => setPlanRemove(null)}>Abbrechen</button>
+              <button type="button" className="secondary" onClick={() => setPlanRemove(null)}>Abbrechen</button>
               <button type="submit" className="primary">Aktion entfernen</button>
             </div>
           </form>
@@ -2000,10 +2035,10 @@ function DealView({
             <p>Name und Kontakt dieses Leads wurden geändert.</p>
             {saveError && <p className="error">{saveError}</p>}
             <div className="actions">
-              <button type="button" className="ghost" onClick={() => setPendingLeave(null)}>Abbrechen</button>
+              <button type="button" className="secondary" onClick={() => setPendingLeave(null)}>Abbrechen</button>
               <button
                 type="button"
-                className="ghost"
+                className="secondary"
                 onClick={() => {
                   const go = pendingLeave;
                   setPendingLeave(null);
@@ -2016,7 +2051,7 @@ function DealView({
               {dupHits.length > 0 && (
                 <button
                   type="button"
-                  className="ghost"
+                  className="secondary"
                   onClick={() => {
                     const go = pendingLeave;
                     void saveLead(true).then((ok) => {
@@ -2038,11 +2073,9 @@ function DealView({
   );
 }
 
-function Outbox({ deal, followUpDays, onChange }: { deal: Deal; followUpDays: number; onChange: (deal: Deal) => void }) {
+function Outbox({ deal }: { deal: Deal }) {
   const deviceReady = (deal.products ?? []).length > 0 && (deal.products ?? []).every((product) => product.devicePresetId);
   const [error, setError] = useState("");
-  const [confirming, setConfirming] = useState(false);
-  const [nextDate, setNextDate] = useState("");
   async function send() {
     setError("");
     try {
@@ -2061,8 +2094,8 @@ function Outbox({ deal, followUpDays, onChange }: { deal: Deal; followUpDays: nu
   }
   return (
     <section className="panel">
-      <h2>Postausgang</h2>
-      <p style={{ color: "var(--paper-muted)", marginTop: 0 }}>
+      <h2 className="panel-title">Postausgang</h2>
+      <p className="help on-paper">
         Angebot vom Backoffice, Prospekt und die Standardunterlagen. Empfänger ist die E-Mail aus den Kontaktdaten. Der Export speichert eine .eml-Datei mit diesen Anhängen.
       </p>
       <DocumentDrop
@@ -2073,52 +2106,9 @@ function Outbox({ deal, followUpDays, onChange }: { deal: Deal; followUpDays: nu
       />
       <div className="actions">
         <button type="button" className="primary" disabled={!deviceReady} onClick={() => void send()}>.eml exportieren</button>
-        <button
-          type="button"
-          className="ghost"
-          disabled={!deviceReady}
-          onClick={() => {
-            setNextDate(daysFromToday(followUpDays));
-            setConfirming(true);
-          }}
-        >
-          Angebot als gesendet markieren
-        </button>
       </div>
       {!deviceReady && <p className="error">Kein Gerät ausgewählt.</p>}
       {error && <p className="error">{error}</p>}
-      {confirming && (
-        <div className="modal-back" onMouseDown={() => setConfirming(false)}>
-          <form
-            className="modal"
-            onMouseDown={(event) => event.stopPropagation()}
-            onSubmit={(event) => {
-              event.preventDefault();
-              api<Deal>(`/api/deals/${deal.id}/offer-sent`, { method: "POST", body: JSON.stringify({ nextDate: nextDate || null }) })
-                .then((next) => {
-                  setConfirming(false);
-                  onChange(next);
-                })
-                .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Fehler"));
-            }}
-          >
-            <h2>Angebot als gesendet markieren</h2>
-            <p>
-              {deal.stage === "NEW" || deal.stage === "QUAL"
-                ? `${deal.name} wird auf Angebot versendet gesetzt. Die E-Mail aus dem Postausgang wird im Verlauf gespeichert.`
-                : "Das Angebot gilt als gesendet. Die E-Mail aus dem Postausgang wird im Verlauf gespeichert. Die Stufe bleibt."}
-            </p>
-            <label>
-              Nächster Termin
-              <input type="date" value={nextDate} onChange={(event) => setNextDate(event.target.value)} />
-            </label>
-            <div className="actions">
-              <button type="button" className="ghost" onClick={() => setConfirming(false)}>Abbrechen</button>
-              <button type="submit" className="primary">Als gesendet markieren</button>
-            </div>
-          </form>
-        </div>
-      )}
     </section>
   );
 }
@@ -2249,7 +2239,7 @@ function VoiceNote({ dealId, onClose, onSaved }: { dealId: string; onClose: () =
           <button className={recording ? "record live" : "record"} type="button" onClick={() => void toggle()}>
             {recording ? "Aufnahme beenden" : "Aufnahme starten"}
           </button>
-          <button type="button" className="ghost" onClick={onClose}>Schließen</button>
+          <button type="button" className="secondary" onClick={onClose}>Schließen</button>
         </div>
       </form>
     </div>
@@ -2343,7 +2333,7 @@ function DeviceSettings({ meta, presets, onChange }: { meta: Meta; presets: Devi
           value={meta.settings.followUpDays}
           onSave={(value) => { api("/api/settings", { method: "PATCH", body: JSON.stringify({ followUpDays: value }) }).then(onChange).catch(() => undefined); }}
         />
-        <p style={{ color: "var(--muted)", margin: "0.35rem 0 0" }}>Diese Tage stehen in der Rückfrage, wenn ein Angebot als gesendet markiert wird.</p>
+        <p className="help">Diese Tage stehen in der Rückfrage, wenn ein Angebot als gesendet markiert wird.</p>
         <label>
           E-Mail-Text
           <textarea
@@ -2357,7 +2347,7 @@ function DeviceSettings({ meta, presets, onChange }: { meta: Meta; presets: Devi
             }}
           />
         </label>
-        <p style={{ color: "var(--muted)", margin: "0.35rem 0 0" }}>{"Dieser Text steht in der exportierten .eml. {name} wird zum Namen des Kunden."}</p>
+        <p className="help">{"Dieser Text steht in der exportierten .eml. {name} wird zum Namen des Kunden."}</p>
         <label>
           Anfrage an
           <input
@@ -2372,11 +2362,11 @@ function DeviceSettings({ meta, presets, onChange }: { meta: Meta; presets: Devi
             }}
           />
         </label>
-        <p style={{ color: "var(--muted)", margin: "0.35rem 0 0" }}>Diese Adresse ist der Empfänger von Angebot anfragen.</p>
+        <p className="help">Diese Adresse ist der Empfänger von Angebot anfragen.</p>
       </section>
       <section className="settings-block">
         <h2>Geräte Voreinstellungen</h2>
-        <p style={{ color: "var(--muted)", margin: "0.2rem 0 0.6rem" }}>Netto und brutto rechnen mit der Mehrwertsteuer. Der Listenpreis brutto steht im Angebotsrechner und im Amortisationsrechner.</p>
+        <p className="help">Netto und brutto rechnen mit der Mehrwertsteuer. Der Listenpreis brutto steht im Angebotsrechner und im Amortisationsrechner.</p>
         {presets.map((preset) => <DevicePresetCard key={preset.id} preset={preset} vatRate={vat} onChange={onChange} />)}
         <div className="actions">
           <button
@@ -2389,7 +2379,7 @@ function DeviceSettings({ meta, presets, onChange }: { meta: Meta; presets: Devi
       </section>
       <section className="settings-block">
         <h2>Standardunterlagen</h2>
-        <p style={{ color: "var(--muted)", margin: "0.2rem 0 0.6rem" }}>Diese Dateien kommen in den Postausgang, sobald ein Produkt gewählt ist. Der Prospekt des Geräts kommt dazu.</p>
+        <p className="help">Diese Dateien kommen in den Postausgang, sobald ein Produkt gewählt ist. Der Prospekt des Geräts kommt dazu.</p>
         <div className="panel">
           <DocumentDrop loadPath="/api/standard-documents" uploadPath="/api/standard-documents" empty="Dateien hier ablegen" />
         </div>
@@ -2418,7 +2408,7 @@ function DevicePresetCard({ preset, vatRate, onChange }: { preset: DevicePreset;
       <KvAmount label="Revision nach Mio. Impulse" value={preset.revisionMillion} onSave={(revisionMillion) => save({ revisionMillion })} />
       <KvAmount label="Impulse / Behandlung" value={preset.impulses} onSave={(impulses) => save({ impulses })} />
       <KvAmount label="Rate € / Monat" value={preset.leaseMonthly} onSave={(leaseMonthly) => save({ leaseMonthly })} />
-      <p style={{ color: "var(--paper-muted)", margin: "0.7rem 0 0.3rem" }}>Prospekt. Der Postausgang übernimmt diese Dateien, wenn das Gerät das Produkt ist.</p>
+      <p className="help on-paper">Prospekt. Der Postausgang übernimmt diese Dateien, wenn das Gerät das Produkt ist.</p>
       <DocumentDrop
         loadPath={`/api/device-presets/${preset.id}/documents`}
         uploadPath={`/api/device-presets/${preset.id}/documents`}
@@ -2481,7 +2471,7 @@ function Prices({ meta, prices, presets, onChange }: { meta: Meta; prices: Price
   return (
     <div className="page">
       <h1>Angebotsrechner</h1>
-      <p style={{ color: "var(--muted)", margin: "0.4rem 0 0.8rem" }}>Beispieldaten. Echte Preise trägst du hier ein. Sie bleiben in der Datenbank.</p>
+      <p className="help">Beispieldaten. Echte Preise trägst du hier ein. Sie bleiben in der Datenbank.</p>
       <section className="offer-section">
         <h2>Geräte</h2>
         <div className="table-scroll">
@@ -2649,7 +2639,7 @@ function Lists({ meta, onChange }: { meta: Meta; onChange: () => Promise<void> }
   return (
     <section className="settings-block">
       <h2>Auswahllisten</h2>
-      <p style={{ color: "var(--muted)", margin: "0.2rem 0 0.8rem" }}>Quelle, Zuständig, Fachgebiet und Wettbewerb auf der Kundenkarte.</p>
+      <p className="help">Quelle, Zuständig, Fachgebiet und Wettbewerb auf der Kundenkarte.</p>
       <label>
         Liste
         <select value={kind} onChange={(event) => setKind(event.target.value as LookupKind)}>
@@ -2668,7 +2658,7 @@ function Lists({ meta, onChange }: { meta: Meta; onChange: () => Promise<void> }
       ))}
       <div className="actions">
         <input value={name} placeholder="Neu" onChange={(event) => setName(event.target.value)} />
-        <button className="ghost" onClick={() => {
+        <button className="secondary" onClick={() => {
           if (!name.trim()) return;
           api(`/api/lookups/${kind}`, { method: "POST", body: JSON.stringify({ name }) }).then(() => {
             setName("");

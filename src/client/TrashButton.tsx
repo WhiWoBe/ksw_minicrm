@@ -6,7 +6,7 @@ export function TrashButton({ onClick, label = "Löschen", ask = true }: { onCli
     <>
       <button
         type="button"
-        className="trash"
+        className="trash danger"
         aria-label={label}
         title={label}
         onClick={(event) => {
@@ -33,7 +33,7 @@ export function TrashButton({ onClick, label = "Löschen", ask = true }: { onCli
             <h2>{label}</h2>
             <p>Das wird entfernt.</p>
             <div className="actions">
-              <button type="button" className="ghost" onClick={() => setOpen(false)}>Abbrechen</button>
+              <button type="button" className="secondary" onClick={() => setOpen(false)}>Abbrechen</button>
               <button type="submit" className="primary">{label}</button>
             </div>
           </form>

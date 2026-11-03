@@ -1,4 +1,4 @@
-export const OPEN_STAGES = ["NEW", "QUAL", "OFFER", "PROBE", "DECIDE"] as const;
+export const OPEN_STAGES = ["NEW", "QUAL", "PREP", "DECIDE"] as const;
 export const CLOSED_STAGES = ["SALE", "NOSALE"] as const;
 export const STAGES = [...OPEN_STAGES, ...CLOSED_STAGES] as const;
 export type Stage = (typeof STAGES)[number];
@@ -6,12 +6,28 @@ export type Stage = (typeof STAGES)[number];
 export const STAGE_LABEL: Record<Stage, string> = {
   NEW: "Neu",
   QUAL: "Qualifiziert",
-  OFFER: "Angebot versendet",
-  PROBE: "Probestellung",
+  PREP: "Angebot & Probestellung",
   DECIDE: "Abschluss",
   SALE: "Verkauf",
   NOSALE: "Absage",
 };
+
+export const LEGACY_STAGE_LABEL: Record<string, string> = {
+  ...STAGE_LABEL,
+  OFFER: "Angebot versendet",
+  PROBE: "Probestellung",
+  INFO: "Info",
+  PROC: "In Bearbeitung",
+  TRIAL: "Probestellung",
+};
+
+export function stageLabel(stage: string) {
+  return LEGACY_STAGE_LABEL[stage] ?? stage;
+}
+
+export function stageHistoryText(body: string) {
+  return body.split(" → ").map((code) => stageLabel(code.trim())).join(" → ");
+}
 
 export const NEXT_ACTIONS = ["CONTACT", "OFFER", "WAIT", "TRIAL"] as const;
 export type NextAction = (typeof NEXT_ACTIONS)[number];

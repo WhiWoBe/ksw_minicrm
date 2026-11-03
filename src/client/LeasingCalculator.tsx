@@ -202,7 +202,7 @@ export function LeasingCalculator({ prices, vatRate }: { prices: PriceItem[]; va
         <div className="actions no-print">
           <button type="button" onClick={reset}>Zurücksetzen</button>
           <button type="button" onClick={() => window.print()}>Drucken</button>
-          <a className="ghost" href={`mailto:?subject=${encodeURIComponent("Angebot")}&body=${encodeURIComponent(mail)}`}>Angebot anfragen</a>
+          <a className="secondary" href={`mailto:?subject=${encodeURIComponent("Angebot")}&body=${encodeURIComponent(mail)}`}>Angebot anfragen</a>
         </div>
       </div>
     </section>

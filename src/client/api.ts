@@ -172,6 +172,11 @@ export type Deal = {
   binnedAt: string | null;
   offPipelineAt: string | null;
   probeAt: string | null;
+  offerSentAt: string | null;
+  trialStatus: "none" | "scheduled" | "completed" | "cancelled" | string;
+  trialResolvedAt: string | null;
+  offerRevision?: number;
+  pickupPending?: number;
   deviceSource: "stock" | "delivery" | null;
   onSite: number;
   closeKind: "keep" | "exchange" | null;

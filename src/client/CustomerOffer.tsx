@@ -155,7 +155,7 @@ export function CustomerOffer({
 
   return (
     <section className="panel" id="angebot-vorbereiten">
-      <h2>Angebot vorbereiten</h2>
+      <h2 className="panel-title">Angebot vorbereiten</h2>
       <h2>Geräte</h2>
       <div className="table-scroll">
         <table className="price-table">
@@ -181,7 +181,7 @@ export function CustomerOffer({
         </table>
       </div>
       <div className="actions">
-        <button className="primary" type="button" onClick={() => api<Deal>(`/api/deals/${deal.id}/items`, { method: "POST", body: JSON.stringify({}) }).then(onChange)}>
+        <button className="secondary" type="button" onClick={() => api<Deal>(`/api/deals/${deal.id}/items`, { method: "POST", body: JSON.stringify({}) }).then(onChange)}>
           Position hinzufügen
         </button>
       </div>
@@ -192,7 +192,7 @@ export function CustomerOffer({
       ))}
       <div className="actions">
         <button
-          className="ghost"
+          className="secondary"
           type="button"
           onClick={() => api<Deal>(`/api/deals/${deal.id}/leases`, {
             method: "POST",

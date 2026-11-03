@@ -7,15 +7,15 @@ import { Hono } from "hono";
 import { eventTimes, isNextAction, planDescription, planSummary, toIcs, type CalendarEvent } from "../shared/calendar.js";
 import { placeLabel, type PlaceAddress } from "../shared/place.js";
 import { parseLead } from "../shared/paste.js";
-import { isStage, type NextAction, OPEN_STAGES, STAGE_LABEL, STAGES } from "../shared/stages.js";
+import { type NextAction, OPEN_STAGES, STAGE_LABEL, STAGES } from "../shared/stages.js";
 import { clearSession, passwordMatches, requireAuth, writeSession } from "./auth.js";
 import { installProcessDiagnostics, noteRoute } from "./diagnostics.js";
 import { openDatabase } from "./db.js";
 import { calendarEvents, dealItems, dealLeases, dealProducts, deals, devicePresets, documents, leaseOffers, logEntries, lookups, practiceCosts, priceItems, salesProcesses, settings } from "./schema.js";
 import { pushPresetToDeals, registerDevicePresetRoutes } from "./routes/device-presets.js";
 import { registerContactRoutes } from "./contact.js";
+import { applyProgress, stagePatchError } from "./progress.js";
 import { postPlan } from "./plan-schedule.js";
-import { saleTransitionError } from "./deal-stage.js";
 import { assignProductDevice, deleteStoredDocument, ownedDocuments as ownedDocumentRows, prefillSlot as prefillProductSlot, syncDealDocuments as syncProductDocuments } from "./product-sync.js";
 import { registerSettingsRoutes } from "./routes/settings.js";
 import { linkPricePresets, loadSettings, seedDevicePresets, seedIfEmpty, seedLeaseOffers } from "./seed.js";
@@ -61,15 +61,6 @@ function itemsFor(dealId: string) {
 
 function logsFor(dealId: string) {
   return db.select().from(logEntries).where(eq(logEntries.dealId, dealId)).orderBy(asc(logEntries.createdAt)).all();
-}
-
-function stageBeforeLoss(dealId: string) {
-  const hit = [...logsFor(dealId)].reverse().find((entry) => entry.kind === "stage" && entry.body.endsWith("→ NOSALE"));
-  const from = hit?.body.split(" → ")[0] ?? "";
-  if (from === "INFO") return "QUAL";
-  if (from === "PROC" || from === "TRIAL") return "DECIDE";
-  if (from === "NEW" || from === "QUAL" || from === "OFFER" || from === "PROBE" || from === "DECIDE" || from === "SALE") return from;
-  return "QUAL";
 }
 
 function processesFor(dealId: string) {
@@ -744,13 +735,6 @@ function keepEarlierSentMail() {
   }
 }
 
-function sentNote(nextDate: string | null, names: string[]) {
-  const when = nextDate ? nextDate.slice(8, 10) + "." + nextDate.slice(5, 7) + "." + nextDate.slice(0, 4) : "";
-  const lead = when ? `Angebot gesendet. Nächster Termin ${when}.` : "Angebot gesendet.";
-  const files = names.length ? `Dateien: ${names.join(", ")}.` : "Keine Dateien im Postausgang.";
-  return `${lead} ${files}`;
-}
-
 app.get("/api/deals/:id/outbox.eml", (c) => {
   const deal = dealById(c.req.param("id"));
   if (!deal) return c.json({ error: "Nicht gefunden" }, 404);
@@ -835,7 +819,14 @@ app.post("/api/deals/:id/plan", (c) => postPlan(
   (id) => presentDeal(dealById(id)!),
 ));
 
-registerContactRoutes(app, db, (id) => presentDeal(dealById(id)!), filesDir());
+registerContactRoutes(app, db, (id) => presentDeal(dealById(id)!));
+
+app.post("/api/deals/:id/progress", async (c) => {
+  const id = c.req.param("id") ?? "";
+  const result = applyProgress(db, id, await c.req.json(), filesDir(), (deal) => storeOutbox(deal));
+  if (!result.ok) return c.json({ error: result.error }, result.status);
+  return c.json(presentDeal(dealById(id)!));
+});
 
 app.get("/api/today", (c) => {
   const rows = db
@@ -1039,7 +1030,7 @@ app.post("/api/deals/:id/office-mail", async (c) => {
 app.post("/api/deals/:id/probe-papers", (c) => {
   const row = dealById(c.req.param("id"));
   if (!row) return c.json({ error: "Nicht gefunden" }, 404);
-  if (row.stage !== "PROBE") return c.json({ error: "Keine Probestellung" }, 400);
+  if (row.trialStatus !== "scheduled" && row.trialStatus !== "completed") return c.json({ error: "Keine Probestellung" }, 400);
   savePlan(row, "CONTACT", plusDays(21), "09:00", `plan:${row.id}:probe-end`, `Abschluss: ${row.name}`);
   addLog(row.id, "mail", "Mietvertrag und Einweisungsunterlagen an Backoffice.");
   return c.json(presentDeal(dealById(row.id)!));
@@ -1055,31 +1046,10 @@ app.patch("/api/deals/:id", async (c) => {
   const current = dealById(c.req.param("id"));
   if (!current) return c.json({ error: "Nicht gefunden" }, 404);
   const body = await c.req.json<Record<string, unknown>>();
-  let nextStage = typeof body.stage === "string" ? body.stage : current.stage;
-  if (!isStage(nextStage)) return c.json({ error: "Unbekannte Stufe" }, 400);
-  const lossReason = typeof body.lossReason === "string" ? body.lossReason.trim() : "";
-  if (nextStage === "NOSALE" && current.stage !== "NOSALE" && !lossReason) {
-    return c.json({ error: "Grund fehlt" }, 400);
-  }
-  if ((nextStage === "OFFER" || nextStage === "PROBE") && current.stage !== nextStage && !devicesChosen(current.id)) {
-    return c.json({ error: "Kein Gerät ausgewählt" }, 400);
-  }
-  if (nextStage === "PROBE" && current.stage !== "PROBE" && !current.probeAt) {
-    return c.json({ error: "Termin fehlt" }, 400);
-  }
-  if (nextStage === "PROBE" && current.stage !== "PROBE" && current.deviceSource !== "stock" && current.deviceSource !== "delivery") {
-    return c.json({ error: "Geräteherkunft fehlt" }, 400);
-  }
-  const saleError = saleTransitionError(current.stage, nextStage, body.signed);
-  if (saleError) return c.json({ error: saleError }, 400);
+  const blocked = stagePatchError(current.stage, body);
+  if (blocked) return c.json({ error: blocked }, 400);
   if (typeof body.devicePresetId === "string" && body.devicePresetId && !db.select().from(devicePresets).where(eq(devicePresets.id, body.devicePresetId)).get()) {
     return c.json({ error: "Gerät nicht gefunden" }, 400);
-  }
-  if (current.stage === "NOSALE" && nextStage !== "NOSALE") {
-    if (body.nosaleChoice !== "new" && body.nosaleChoice !== "revert") {
-      return c.json({ error: "Absage bleibt, bis sie zurückgenommen oder als neuer Lead geführt wird." }, 400);
-    }
-    nextStage = body.nosaleChoice === "new" ? "NEW" : stageBeforeLoss(current.id);
   }
   db.update(deals)
     .set({
@@ -1089,8 +1059,8 @@ app.patch("/api/deals/:id", async (c) => {
       street: typeof body.street === "string" ? body.street : current.street,
       phone: typeof body.phone === "string" ? body.phone : current.phone,
       email: typeof body.email === "string" ? body.email : current.email,
-      stage: nextStage,
-      qualified: nextStage === "NEW" ? 0 : current.qualified ? 1 : body.qualified ? 1 : 0,
+      stage: current.stage,
+      qualified: body.qualified === undefined ? current.qualified : body.qualified ? 1 : 0,
       productId: body.productId === undefined ? current.productId : (body.productId as string | null),
       devicePresetId: body.devicePresetId === undefined ? current.devicePresetId : (body.devicePresetId as string | null),
       lineId: body.lineId === undefined ? current.lineId : (body.lineId as string | null),
@@ -1109,7 +1079,7 @@ app.patch("/api/deals/:id", async (c) => {
       closeKind: body.closeKind === undefined ? current.closeKind : (body.closeKind === "keep" || body.closeKind === "exchange" ? body.closeKind : null),
       exchangeSource: body.exchangeSource === undefined ? current.exchangeSource : (body.exchangeSource === "stock" || body.exchangeSource === "delivery" ? body.exchangeSource : null),
       docBriefing: body.docBriefing === undefined ? current.docBriefing : body.docBriefing ? 1 : 0,
-      docOffer: nextStage === "SALE" && current.stage !== "SALE" ? 1 : body.docOffer === undefined ? current.docOffer : body.docOffer ? 1 : 0,
+      docOffer: body.docOffer === undefined ? current.docOffer : body.docOffer ? 1 : 0,
       docLease: body.docLease === undefined ? current.docLease : body.docLease ? 1 : 0,
       leaseMonths: body.leaseMonths === undefined ? current.leaseMonths : (body.leaseMonths as number | null),
       leaseResidual: body.leaseResidual === undefined ? current.leaseResidual : (body.leaseResidual as number | null),
@@ -1123,8 +1093,6 @@ app.patch("/api/deals/:id", async (c) => {
     })
     .where(eq(deals.id, current.id))
     .run();
-  if (nextStage !== current.stage) addLog(current.id, "stage", `${current.stage} → ${nextStage}`);
-  if (nextStage === "NOSALE" && current.stage !== "NOSALE") addLog(current.id, "loss", lossReason);
   const saved = dealById(current.id)!;
   if (typeof body.probeAt === "string" && saved.probeAt) {
     const [probeDate, probeClock] = saved.probeAt.split("T");
@@ -1220,22 +1188,11 @@ app.post("/api/deals/:id/offer-request", (c) => {
 });
 
 app.post("/api/deals/:id/offer-sent", async (c) => {
-  const row = dealById(c.req.param("id"));
-  if (!row) return c.json({ error: "Nicht gefunden" }, 404);
-  if (!devicesChosen(row.id)) return c.json({ error: "Kein Gerät ausgewählt" }, 400);
+  const id = c.req.param("id") ?? "";
   const body = await c.req.json<{ nextDate?: string | null }>();
-  const nextDate = typeof body.nextDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.nextDate) ? body.nextDate : null;
-  const nextStage = row.stage === "NEW" || row.stage === "QUAL" ? "OFFER" : row.stage;
-  db.update(deals)
-    .set({ stage: nextStage, nextDate, updatedAt: now() })
-    .where(eq(deals.id, row.id))
-    .run();
-  const moved = dealById(row.id)!;
-  if (nextDate) savePlan(moved, isNextAction(moved.nextAction) ? moved.nextAction : "CONTACT", nextDate, "09:00");
-  if (nextStage !== row.stage) addLog(row.id, "stage", `${row.stage} → ${nextStage}`);
-  const sent = storeOutbox(row);
-  addLog(row.id, "mail", sentNote(nextDate, sent.names), null, sent.filename);
-  return c.json(presentDeal(dealById(row.id)!));
+  const result = applyProgress(db, id, { action: "offer", followUpDate: body.nextDate ?? "" }, filesDir(), (deal) => storeOutbox(deal));
+  if (!result.ok) return c.json({ error: result.error }, result.status);
+  return c.json(presentDeal(dealById(id)!));
 });
 
 app.post("/api/deals/:id/notes", async (c) => {
