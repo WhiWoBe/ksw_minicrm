@@ -778,8 +778,16 @@ app.delete("/api/documents/:id", (c) => {
 app.get("/api/deals", (c) => {
   const all = c.req.query("all") === "1";
   const closed = c.req.query("closed") === "1";
+  const recent = Math.min(30, Math.max(0, Number.parseInt(c.req.query("recent") ?? "0", 10) || 0));
+  const include = c.req.query("include") ?? "";
   const stages = closed ? ["SALE", "NOSALE"] : [...OPEN_STAGES];
-  const rows = db.select().from(deals).all().filter((row) => !row.binnedAt && (all || (!row.offPipelineAt && stages.includes(row.stage as (typeof stages)[number]))));
+  let rows = db.select().from(deals).all().filter((row) => !row.binnedAt && (all || (!row.offPipelineAt && stages.includes(row.stage as (typeof stages)[number]))));
+  if (recent) {
+    rows.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const included = rows.find((row) => row.id === include);
+    rows = rows.slice(0, recent);
+    if (included && !rows.some((row) => row.id === included.id)) rows.push(included);
+  }
   return c.json(rows.map((row) => ({ ...row, productName: productLabel(row), offerTotal: offerTotal(row.id), plan: publicPlan(confirmedPlans(row.id)[0] ?? null) })));
 });
 
@@ -1420,6 +1428,7 @@ app.post("/api/deals/:id/voice", async (c) => {
   const full = path.join(dataDir, "audio", filename);
   fs.writeFileSync(full, Buffer.from(await file.arrayBuffer()));
   addLog(row.id, "voice", "", filename);
+  db.update(deals).set({ updatedAt: now() }).where(eq(deals.id, row.id)).run();
   return c.json(presentDeal(dealById(row.id)!));
 });
 

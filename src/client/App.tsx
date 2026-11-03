@@ -2190,8 +2190,9 @@ function VoiceNote({ dealId, onClose, onSaved }: { dealId: string; onClose: () =
   const [error, setError] = useState("");
   const recorder = useRef<MediaRecorder | null>(null);
   useEffect(() => {
-    api<Deal[]>("/api/deals?all=1").then(setCustomers).catch(() => setError("Kunden konnten nicht geladen werden."));
-  }, []);
+    const include = dealId ? `&include=${encodeURIComponent(dealId)}` : "";
+    api<Deal[]>(`/api/deals?recent=12${include}`).then(setCustomers).catch(() => setError("Kunden konnten nicht geladen werden."));
+  }, [dealId]);
   useEffect(() => () => {
     if (recorder.current && recorder.current.state === "recording") recorder.current.stop();
   }, []);
@@ -2231,8 +2232,9 @@ function VoiceNote({ dealId, onClose, onSaved }: { dealId: string; onClose: () =
           Kunde
           <select value={chosen} onChange={(event) => setChosen(event.target.value)} disabled={recording}>
             <option value="">—</option>
-            {customers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            {customers.map((item) => <option key={item.id} value={item.id}>{item.name}{item.practice ? ` · ${item.practice}` : item.city ? ` · ${item.city}` : ""}</option>)}
           </select>
+          <small>Zuletzt bearbeitete aktive Kontakte</small>
         </label>
         {error && <p className="error">{error}</p>}
         <div className="actions">
