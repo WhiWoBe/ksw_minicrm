@@ -38,3 +38,32 @@
 - Collapse secondary sections such as history, notes, documents, and calculations.
 - Move pipeline removal and bin actions into a secondary overflow menu.
 - Reduce repeated customer, device, chance, appointment, and document information.
+
+## AI-assisted capture inbox
+
+- Treat AI as an interpreter and actuator only: application code owns business rules, pricing, validation, permissions, and workflow transitions; a person approves every CRM mutation.
+- Add one structured inbox for voice recordings, pasted text, emails, business-card OCR, trade-fair notes, and other unstructured lead input.
+- Preserve each original input and its raw text or speech-to-text transcript alongside the structured draft.
+- Let a local LLM propose the mentioned customer, matching CRM contacts, contact details, note, device, price, dates, follow-ups, and applicable workflow actions.
+- Save all proposals as drafts with `new`, `reviewed`, `converted`, or `dismissed` status; never update a contact automatically.
+- Let the reviewer select an existing contact or create a lead, correct extracted fields, choose proposed actions, and approve conversion into CRM entries.
+- Validate contact IDs, duplicate matches, products, prices, dates, permissions, and workflow transitions deterministically before conversion.
+- Support quick mobile capture through the private VPN so input can be recorded immediately and reviewed later.
+- Prioritize arbitrary-text extraction and the structured inbox first, local speech-to-text second, and contact/action suggestions third.
+- Later, support one-sentence offer preparation as an inbox action draft; require human price verification and approval before generating or sending anything.
+
+## Future company platform
+
+- Evolve the personal MiniCRM into one coherent modular application for the roughly 20-person company; keep one login, shared database, design system, and audit history while maintaining clear module boundaries.
+- Add users, roles, permissions, and personal dashboards. Keep all leads visible to sales management and focus each representative on assigned customers, tasks, and territory.
+- Route incoming leads deterministically by normalized postcode, with an unassigned queue, manual overrides, holiday coverage, reassignment history, and organization-wide duplicate detection.
+- Make the customer and contacts the shared core. Separate sales opportunities, installed devices, service cases, appointments, documents, time entries, expenses, and inventory transactions from that core.
+- Add a distinct service workflow for installed devices, serial numbers, faults, appointments, repairs, parts, maintenance, and resolution while preserving relevant shared customer history.
+- Add inventory visibility for devices and parts, including availability, assignment, trial devices, movement history, and links to sales and service workflows.
+- Replace manual offer PDFs incrementally with deterministic templates populated from governed customer, product, configuration, and verified pricing data; retain human approval before generation or sending.
+- Give every employee a personal operational calendar linked to customers, sales opportunities, service cases, visits, follow-ups, travel, and absences; synchronize external calendars per user only when needed.
+- Add compliant time management with start/end, breaks, corrections, working-time accounts, overtime, absences, approvals, immutable changes, and payroll export. Run it in parallel with the existing system before migration.
+- Add expenses later with receipt capture, mileage, allowances, approvals, reimbursement status, and accounting export; keep statutory calculations and approval rules deterministic.
+- Replace the current Power BI sales overview with role-based management dashboards for pipeline, assignments, activity, service workload, inventory, and operational status.
+- Replace legacy tools by proven workflow rather than feature parity: migrate one validated module at a time, retain fallbacks during parallel operation, and remove subscriptions only after acceptance.
+- Keep application, database, documents, and local AI infrastructure private. Prefer company-managed split-tunnel WireGuard access for mobile use, routing only internal subnets through the VPN so ordinary internet traffic and phone services remain unaffected.
