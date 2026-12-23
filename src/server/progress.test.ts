@@ -5,8 +5,9 @@ import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it } from "vitest";
 import { nextProgressLabel, progressActionForTarget, progressChoices } from "../shared/progress.js";
+import { verbalCommitmentFromLogs } from "../shared/verbal.js";
 import { migratePrepStages, openDatabase, type AppDatabase } from "./db.js";
-import { applyProgress, stagePatchError } from "./progress.js";
+import { applyProgress, stagePatchError, verbalPatchError } from "./progress.js";
 import { calendarEvents, dealItems, dealProducts, deals, devicePresets, documents, logEntries, salesProcesses } from "./schema.js";
 
 const opened: { dir: string; db: AppDatabase }[] = [];
@@ -25,9 +26,12 @@ function testApp() {
   app.patch("/api/deals/:id", async (c) => {
     const current = db.select().from(deals).where(eq(deals.id, c.req.param("id") ?? "")).get();
     if (!current) return c.json({ error: "Nicht gefunden" }, 404);
-    const body = await c.req.json<{ stage?: string; nosaleChoice?: string; signed?: boolean }>();
+    const body = await c.req.json<{ stage?: string; nosaleChoice?: string; signed?: boolean; verbal?: unknown; chance?: number | null }>();
+    const verbalBlocked = verbalPatchError(body);
+    if (verbalBlocked) return c.json({ error: verbalBlocked }, 400);
     const blocked = stagePatchError(current.stage, body);
     if (blocked) return c.json({ error: blocked }, 400);
+    if (body.chance !== undefined) db.update(deals).set({ chance: body.chance }).where(eq(deals.id, current.id)).run();
     return c.json({ ok: true, stage: current.stage });
   });
   return { app, db, dir };
@@ -407,6 +411,33 @@ describe("pipeline progression", () => {
     const response = await post(app, "roll", { action: "qualify" });
     expect(response.status).toBeGreaterThanOrEqual(400);
     expect(snapshot(db, "roll")).toEqual(before);
+  });
+
+  it("rejects a verbal flag on the generic patch without creating a commitment", async () => {
+    const { app, db } = testApp();
+    lead(db, { id: "flag", stage: "PREP", chance: 25, trialStatus: "scheduled", probeAt: "2026-11-19T14:30:00" });
+    const before = snapshot(db, "flag");
+    const rejected = await app.request("/api/deals/flag", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ verbal: true, chance: 90 }),
+    });
+    expect(rejected.status).toBe(400);
+    expect(await rejected.json()).toEqual({ error: "Mündliche Zusage nur über den Vorgang" });
+    expect(snapshot(db, "flag")).toEqual(before);
+
+    const edited = await app.request("/api/deals/flag", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ chance: 90 }),
+    });
+    expect(edited.status).toBe(200);
+    const after = snapshot(db, "flag");
+    expect(after.chance).toBe(90);
+    expect(after.stage).toBe("PREP");
+    expect(after.logs).toEqual(before.logs);
+    expect(after.plans).toEqual(before.plans);
+    expect(verbalCommitmentFromLogs(after.logs.map((entry) => ({ body: entry.body, createdAt: "" })))).toEqual({ verbalCommitment: false, verbalCommitmentAt: null });
   });
 
   it("rejects a generic stage patch", async () => {

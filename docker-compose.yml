@@ -8,6 +8,9 @@ services:
       SESSION_SECRET: ${SESSION_SECRET:-change-me}
       DATA_DIR: /data
       COOKIE_SECURE: ${COOKIE_SECURE:-0}
+      AI_BASE_URL: ${AI_BASE_URL:-http://127.0.0.1:11434}
+      AI_MODEL: ${AI_MODEL:-qwen3:8b}
+      AI_TIMEOUT_MS: ${AI_TIMEOUT_MS:-60000}
     volumes:
       - crm-data:/data
     restart: unless-stopped

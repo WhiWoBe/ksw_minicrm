@@ -17,7 +17,7 @@ import {
   type PriceItem,
   type Settings,
 } from "./api";
-import { parseCard } from "../shared/card";
+import { CARD_FIELD_LABEL, cardFieldsFromReading, parseCard, type CardProposal } from "../shared/card";
 import { ContactDialog } from "./ContactDialog";
 import { CustomerOffer } from "./CustomerOffer";
 import { FollowUpActions } from "./FollowUpActions";
@@ -25,12 +25,16 @@ import { LeasingCalculator } from "./LeasingCalculator";
 import { PracticeCalculator } from "./PracticeCalculator";
 import { leadListText, type ExportLead } from "../shared/export";
 import { FAIR_SAMPLE, SUPPLIER_SAMPLE } from "../shared/paste";
+import { CardCrop } from "./CardCrop";
+import { CardSourceLaunch } from "./card-source";
+import { CARD_PHASE_TEXT, HANDOFF_ERROR, handoffExportedBlob, mergeProposal, noteCardBoundary, settleRecognizedCard, type CardStep } from "./card-read";
+import { lookupCapturedPlace, placeForCapture } from "./place-lookup";
 import { readCard } from "./ocr";
 import exifr from "exifr";
 import { margin, offerNet, parseAmount, percentToRate, rateToPercent, roundMoney } from "../shared/pricing";
 import { hasFutureAction, planActionChoices, trialDetailsReady, trialOfficeDraft } from "../shared/form";
 import { PROGRESS_LABEL, milestoneLines, nextProgressLabel, progressActionForTarget, progressChoices, type ProgressAction } from "../shared/progress";
-import { CHANCES, CLOSE_CHANCES, LOOKUP_KINDS, LOOKUP_LABEL, NEXT_ACTION_LABEL, OPEN_STAGES, chanceLabel, stageHistoryText, stageLabel, type LookupKind } from "../shared/stages";
+import { CHANCES, CLOSE_CHANCES, LOOKUP_KINDS, LOOKUP_LABEL, NEXT_ACTION_LABEL, OPEN_STAGES, chanceLabel, stageHistoryText, stageLabel, type LookupKind, type NextAction } from "../shared/stages";
 
 type View = "board" | "today" | "customers" | "prices" | "settings" | "bin";
 
@@ -41,6 +45,7 @@ type Draft = {
   street: string;
   phone: string;
   email: string;
+  website: string;
   productId: string;
   devicePresetId: string;
   nextDate: string;
@@ -58,6 +63,7 @@ const emptyDraft = (): Draft => ({
   street: "",
   phone: "",
   email: "",
+  website: "",
   productId: "",
   devicePresetId: "",
   nextDate: "",
@@ -701,6 +707,9 @@ function Board({
 }) {
   const stages = showClosed ? (["SALE", "NOSALE"] as const) : OPEN_STAGES;
   const today = todayIso();
+  const [layout, setLayout] = useState<"board" | "table">("board");
+  const stageOrder = stages as readonly string[];
+  const tableRows = [...deals].sort((left, right) => stageOrder.indexOf(left.stage) - stageOrder.indexOf(right.stage) || left.name.localeCompare(right.name, "de"));
   const drag = useRef<{ id: string; x: number; y: number; moved: boolean } | null>(null);
   const [hot, setHot] = useState<string | null>(null);
   const [ghost, setGhost] = useState<{ name: string; x: number; y: number } | null>(null);
@@ -741,9 +750,48 @@ function Board({
   return (
     <div>
       <div className="page board-head">
-        <button className="secondary" onClick={onToggleClosed}>{showClosed ? "Nur offene Stufen" : "Verkauf und Absage zeigen"}</button>
+        <div className="actions">
+          <button type="button" className={layout === "board" ? "secondary is-selected" : "secondary"} onClick={() => setLayout("board")}>Kacheln</button>
+          <button type="button" className={layout === "table" ? "secondary is-selected" : "secondary"} onClick={() => setLayout("table")}>Tabelle</button>
+          <button className="secondary" onClick={onToggleClosed}>{showClosed ? "Nur offene Stufen" : "Verkauf und Absage zeigen"}</button>
+        </div>
         <QuietLeads deals={deals} onOpen={onOpen} />
       </div>
+      {layout === "table" ? (
+        <div className="pipeline-table-wrap">
+          <table className="pipeline-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Praxis</th>
+                <th>Ort</th>
+                <th>Stufe</th>
+                <th>Produkt</th>
+                <th>Nächste Aktion</th>
+                <th>Termin</th>
+                <th>Zusage</th>
+              </tr>
+            </thead>
+            <tbody>
+              {tableRows.map((deal) => {
+                const pendingVerbal = Boolean(deal.verbalCommitment) && (OPEN_STAGES as readonly string[]).includes(deal.stage);
+                return (
+                  <tr key={deal.id} onClick={() => onOpen(deal.id)}>
+                    <td>{deal.name}</td>
+                    <td>{deal.practice || "—"}</td>
+                    <td>{deal.city || "—"}</td>
+                    <td>{stageLabel(deal.stage)}</td>
+                    <td>{deal.productName || "—"}</td>
+                    <td>{NEXT_ACTION_LABEL[deal.nextAction as NextAction] ?? deal.nextAction}</td>
+                    <td>{deDate(deal.nextDate) || "—"}</td>
+                    <td>{pendingVerbal ? `Mündliche Zusage, Abschluss offen${deal.verbalCommitmentAt ? ` seit ${deDate(deal.verbalCommitmentAt)}` : ""}` : "—"}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : (
       <div className="board" style={{ "--columns": stages.length } as CSSProperties}>
         {stages.map((stage) => (
           <section key={stage} className={hot === stage ? "column hot" : "column"} data-stage={stage}>
@@ -751,10 +799,12 @@ function Board({
               {stageLabel(stage)}
               <small>{columnTotal(deals.filter((deal) => deal.stage === stage))}</small>
             </h2>
-            {deals.filter((deal) => deal.stage === stage).map((deal) => (
+            {deals.filter((deal) => deal.stage === stage).map((deal) => {
+              const pendingVerbal = Boolean(deal.verbalCommitment) && (OPEN_STAGES as readonly string[]).includes(deal.stage);
+              return (
               <article
                 key={deal.id}
-                className={deal.nextDate && deal.nextDate < today ? "card overdue" : "card"}
+                className={["card", deal.nextDate && deal.nextDate < today ? "overdue" : "", pendingVerbal ? "verbal-pending" : ""].filter(Boolean).join(" ")}
                 onClick={() => onOpen(deal.id)}
               >
                 <button
@@ -772,16 +822,19 @@ function Board({
                 <button type="button" className="text-link" onClick={(event) => { event.stopPropagation(); onOpen(deal.id); }}>{deal.name}</button>
                 <span>{deal.practice || deal.city || "Ohne Praxis"}</span>
                 <small>{deal.productName || "Kein Gerät ausgewählt"}</small>
+                {pendingVerbal && <small className="verbal-flag">Mündliche Zusage, Abschluss offen</small>}
                 {deal.stage !== "NEW" && deal.stage !== "QUAL" && (
                   <small className="milestones">
                     {milestoneLines(deal).map((line) => <span key={line}>{line}</span>)}
                   </small>
                 )}
               </article>
-            ))}
+              );
+            })}
           </section>
         ))}
       </div>
+      )}
       {ghost && <div className="drag-ghost" style={{ left: ghost.x, top: ghost.y }}>{ghost.name}</div>}
     </div>
   );
@@ -970,7 +1023,7 @@ function Customers({ tick, onOpen, onFlag }: { tick: number; onOpen: (id: string
   );
 }
 
-function Capture({
+export function Capture({
   meta,
   prices,
   presets,
@@ -986,48 +1039,179 @@ function Capture({
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [message, setMessage] = useState("");
   const [reading, setReading] = useState(false);
+  const [cardPhase, setCardPhase] = useState<CardStep | null>(null);
+  const [cardError, setCardError] = useState("");
+  const [failedAt, setFailedAt] = useState<"export" | "prepare" | "ocr" | null>(null);
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [placeNote, setPlaceNote] = useState("");
+  const [uncertain, setUncertain] = useState<string[]>([]);
+  const [closeAsk, setCloseAsk] = useState(false);
+  const readingRef = useRef(false);
+  const captureGeneration = useRef(0);
+  const placeEdited = useRef(false);
+  const alive = useRef(true);
   const [cardFile, setCardFile] = useState<File | null>(null);
   const [dupHits, setDupHits] = useState<{ id: string; name: string; where: string }[]>([]);
   const skipDup = useRef(false);
   const [cardPreview, setCardPreview] = useState("");
-  const cardRef = useRef<HTMLInputElement>(null);
+  const pendingRef = useRef<File | null>(null);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  useEffect(() => {
+    // React StrictMode runs an extra setup/cleanup cycle in development. Reset
+    // the guard during every setup so the simulated cleanup does not leave the
+    // mounted capture workflow permanently marked as dead.
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
   useEffect(() => () => {
     if (cardPreview) URL.revokeObjectURL(cardPreview);
   }, [cardPreview]);
-  async function onCard(file: File | undefined) {
-    if (!file) return;
-    setReading(true);
-    setMessage("Karte wird gelesen…");
-    setCardFile(file);
-    setCardPreview((current) => {
-      if (current) URL.revokeObjectURL(current);
-      return URL.createObjectURL(file);
-    });
-    try {
-      const [text, place] = await Promise.all([readCard(file), capturePlace(file)]);
-      const parsed = parseCard(text);
-      setDraft((current) => ({
-        ...current,
-        text,
-        name: parsed?.name || current.name,
-        practice: parsed?.practice || current.practice,
-        city: parsed?.city || current.city,
-        street: parsed?.street || current.street,
-        phone: parsed?.phone || current.phone,
-        email: parsed?.email || current.email,
-        note: parsed?.note || current.note,
-        capturedPlace: place || current.capturedPlace,
-      }));
-      const where = place ? ` Erfasst in ${place}.` : " Im Foto ist kein Aufnahmeort.";
-      if (!text) setMessage(`Auf der Karte war kein Text zu lesen. Das Foto wird am Lead gespeichert.${where}`);
-      else if (!parsed) setMessage(`Wenig erkannt. Das Foto wird am Lead gespeichert.${where}`);
-      else setMessage(`Visitenkarte gelesen. Das Foto wird am Lead gespeichert.${where}`);
-    } catch (error) {
-      setMessage("Die Karte konnte nicht gelesen werden. Das Foto wird am Lead gespeichert.");
-    } finally {
-      setReading(false);
-      if (cardRef.current) cardRef.current.value = "";
+  function requestClose() {
+    if (readingRef.current) {
+      setCloseAsk(true);
+      return;
     }
+    onClose();
+  }
+  function onCard(file: File | undefined) {
+    if (!file || readingRef.current || pendingRef.current) return;
+    pendingRef.current = file;
+    captureGeneration.current += 1;
+    setPlaceNote("");
+    if (!placeEdited.current) setDraft((current) => current.capturedPlace ? { ...current, capturedPlace: "" } : current);
+    setPendingFile(file);
+    setCardError("");
+    setFailedAt(null);
+  }
+  function stopReading() {
+    readingRef.current = false;
+    if (alive.current) setReading(false);
+  }
+  function applyPlace(generation: number, place: string) {
+    if (!alive.current || generation !== captureGeneration.current) return;
+    if (!place.trim()) {
+      setPlaceNote("Das Foto enthält keine auslesbaren GPS-Aufnahmedaten.");
+      return;
+    }
+    const next = placeForCapture({
+      generation,
+      activeGeneration: captureGeneration.current,
+      edited: placeEdited.current,
+      current: draftRef.current.capturedPlace,
+      place,
+    });
+    if (!next) return;
+    setDraft((current) => {
+      const confirmed = placeForCapture({
+        generation,
+        activeGeneration: captureGeneration.current,
+        edited: placeEdited.current,
+        current: current.capturedPlace,
+        place,
+      });
+      return confirmed ? { ...current, capturedPlace: confirmed } : current;
+    });
+    setPlaceNote(`Erfasst in ${next}.`);
+  }
+  async function finishRead(upload: File, source: File | null) {
+    noteCardBoundary("finish-read-start", performance.now(), { ok: true });
+    const generation = ++captureGeneration.current;
+    readingRef.current = true;
+    setReading(true);
+    setCardError("");
+    setCloseAsk(false);
+    if (source) {
+      void lookupCapturedPlace({
+        readGps: () => exifr.gps(source),
+        reverse: async (latitude, longitude, signal) => {
+          const found = await api<{ place: string }>(`/api/place?lat=${encodeURIComponent(latitude)}&lon=${encodeURIComponent(longitude)}`, { signal });
+          return found.place;
+        },
+      }).then((place) => applyPlace(generation, place));
+    }
+    try {
+      const result = await settleRecognizedCard({
+        generation,
+        active: () => captureGeneration.current,
+        recognize: () => readCard(upload, undefined, { prepared: true }),
+        interpret: (text, signal) => api<CardProposal>("/api/ai/business-card", { method: "POST", body: JSON.stringify({ text }), signal }),
+        applyText: (text) => {
+          if (!alive.current || generation !== captureGeneration.current) return;
+          setDraft((current) => ({
+            ...current,
+            text,
+            ...cardFieldsFromReading(current, parseCard(text), null),
+            capturedPlace: current.capturedPlace,
+          }));
+          setUncertain([]);
+        },
+        applyProposal: (proposal) => {
+          if (!alive.current || generation !== captureGeneration.current) return;
+          setDraft((current) => ({
+            ...current,
+            ...mergeProposal(current, proposal),
+            capturedPlace: current.capturedPlace,
+          }));
+          setUncertain((proposal.uncertainFields ?? []).map((field) => CARD_FIELD_LABEL[field]));
+        },
+        onPhase: (phase) => {
+          if (!alive.current || generation !== captureGeneration.current) return;
+          if (phase === "failed") setFailedAt("ocr");
+          else setFailedAt(null);
+          setCardPhase(phase);
+        },
+        onBoundary: (phase) => noteCardBoundary(phase, performance.now(), { ok: phase !== "ai-request-failed" }),
+      });
+      if (result.stale || !alive.current || generation !== captureGeneration.current) return;
+      if (result.phase === "failed") setCardError(result.error);
+      else setCardError("");
+    } finally {
+      if (generation === captureGeneration.current) stopReading();
+    }
+  }
+  function onCropConfirm(blob: Blob) {
+    const source = pendingFile;
+    let armed = false;
+    const watchdog = window.setTimeout(() => {
+      if (armed) return;
+      stopReading();
+      setFailedAt("prepare");
+      setCardPhase("failed");
+      setCardError(HANDOFF_ERROR);
+    }, 1000);
+    const file = handoffExportedBlob({
+      blob,
+      sourceName: source?.name ?? "karte.jpg",
+      reading: readingRef,
+      onPhase: () => {
+        armed = true;
+        window.clearTimeout(watchdog);
+        readingRef.current = true;
+        setReading(true);
+        setCardPhase("ocr");
+      },
+      onError: (message) => {
+        armed = true;
+        window.clearTimeout(watchdog);
+        setReading(false);
+        setFailedAt("prepare");
+        setCardPhase("failed");
+        setCardError(message);
+      },
+      startRead: (upload) => {
+        if (!source) throw new Error(HANDOFF_ERROR);
+        pendingRef.current = null;
+        setCardFile(upload);
+        setPendingFile(null);
+        setCardPreview((current) => {
+          if (current) URL.revokeObjectURL(current);
+          return URL.createObjectURL(upload);
+        });
+        void finishRead(upload, source);
+      },
+    });
+    if (file) setCardFile(file);
   }
   async function fill(text: string) {
     try {
@@ -1055,9 +1239,10 @@ function Capture({
     }
   }
   return (
-    <div className="modal-back" onMouseDown={onClose}>
+    <div className="modal-back" onMouseDown={requestClose}>
       <form
         className="modal"
+        aria-busy={reading}
         onMouseDown={(event) => event.stopPropagation()}
         onSubmit={(event) => {
           event.preventDefault();
@@ -1101,6 +1286,65 @@ function Capture({
         }}
       >
         <h2>Lead erfassen</h2>
+        {cardPhase && (
+          <div className={`capture-status${reading ? " is-busy" : cardPhase === "review" ? " is-review" : cardPhase === "standard" ? " is-standard" : ""}`}>
+            {reading && <span className="spinner" aria-hidden="true" />}
+            <div>
+              <p aria-live="polite">
+                {cardPhase === "failed"
+                  ? failedAt === "prepare"
+                    ? "Die Bildvorbereitung ist fehlgeschlagen."
+                    : failedAt === "ocr"
+                      ? "Die Texterkennung ist fehlgeschlagen."
+                      : failedAt === "export"
+                        ? "Das Zuschneiden ist fehlgeschlagen."
+                        : CARD_PHASE_TEXT.failed
+                  : CARD_PHASE_TEXT[cardPhase]}
+              </p>
+              {cardError && <p className="error">{cardError}</p>}
+              {!reading && failedAt === "ocr" && cardFile && (
+                <button type="button" className="secondary" onClick={() => { if (!readingRef.current && cardFile) void finishRead(cardFile, null); }}>Erneut versuchen</button>
+              )}
+              {!reading && placeNote && <p>{placeNote} Das Foto wird erst beim Anlegen gespeichert.</p>}
+              {cardPhase === "review" && <p>Vorschlag zur Prüfung. Die Werte sind nicht geprüft.</p>}
+              {cardPhase === "standard" && <p>Die Standarderkennung hat die Felder vorgeschlagen.</p>}
+              {uncertain.length > 0 && <p className="error">Unsicher: {uncertain.join(", ")}</p>}
+            </div>
+          </div>
+        )}
+        {pendingFile ? (
+          <CardCrop
+            file={pendingFile}
+            onCancel={() => {
+              pendingRef.current = null;
+              setPendingFile(null);
+              stopReading();
+              setCardPhase(null);
+            }}
+            onPhase={(phase) => {
+              readingRef.current = true;
+              setReading(true);
+              setCardPhase(phase);
+            }}
+            onFail={(message, step) => {
+              setCardPhase("failed");
+              setFailedAt(step);
+              setCardError(message);
+              stopReading();
+            }}
+            onConfirm={onCropConfirm}
+          />
+        ) : (
+        <>
+        {closeAsk && (
+          <div className="capture-confirm" role="alertdialog" aria-labelledby="capture-close-title">
+            <p id="capture-close-title">Die Auswertung läuft noch. Dialog schließen und den Lesevorgang verwerfen?</p>
+            <div className="actions">
+              <button type="button" className="secondary" onClick={() => setCloseAsk(false)}>Weiter auswerten</button>
+              <button type="button" className="danger" onClick={onClose}>Schließen</button>
+            </div>
+          </div>
+        )}
         <div className="grid2">
           <label>Name<input required value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
           <label>Praxis<input value={draft.practice} onChange={(event) => setDraft({ ...draft, practice: event.target.value })} /></label>
@@ -1108,8 +1352,9 @@ function Capture({
           <label>Ort<input value={draft.city} onChange={(event) => setDraft({ ...draft, city: event.target.value })} /></label>
           <label>Telefon<input value={draft.phone} onChange={(event) => setDraft({ ...draft, phone: event.target.value })} /></label>
           <label>E-Mail<input value={draft.email} onChange={(event) => setDraft({ ...draft, email: event.target.value })} /></label>
+          <label>Website<input inputMode="url" value={draft.website} onChange={(event) => setDraft({ ...draft, website: event.target.value })} /></label>
           <label>Eingang<input type="date" value={draft.leadDate} onChange={(event) => setDraft({ ...draft, leadDate: event.target.value })} /></label>
-          <label>Erfasst in<input value={draft.capturedPlace} onChange={(event) => setDraft({ ...draft, capturedPlace: event.target.value })} /></label>
+          <label>Erfasst in<input value={draft.capturedPlace} onChange={(event) => { placeEdited.current = true; setDraft({ ...draft, capturedPlace: event.target.value }); }} /></label>
           <label>Nächster Termin<input type="date" value={draft.nextDate} onChange={(event) => setDraft({ ...draft, nextDate: event.target.value })} /></label>
         </div>
         <label>
@@ -1133,20 +1378,14 @@ function Capture({
         </label>
         {cardPreview && <img className="card-photo" src={cardPreview} alt="Visitenkarte" />}
         {message && <p>{message}</p>}
-        <input
-          ref={cardRef}
-          className="sr"
-          type="file"
-          accept="image/*"
-          capture="environment"
-          onChange={(event) => void onCard(event.target.files?.[0])}
-        />
+        <CardSourceLaunch disabled={reading || Boolean(pendingFile)} onFile={onCard} />
         <div className="actions">
-          <button type="button" className="secondary" disabled={reading} onClick={() => cardRef.current?.click()}>Visitenkarte lesen</button>
           <button type="button" className="secondary" onClick={() => fill(draft.text)}>Felder aus dem Text füllen</button>
           <button type="submit" className="primary" onClick={() => { if (dupHits.length) skipDup.current = true; }}>{dupHits.length ? "Trotzdem anlegen" : "Als Neu anlegen"}</button>
-          <button type="button" className="secondary" onClick={onClose}>Schließen</button>
+          <button type="button" className="secondary" onClick={requestClose}>Schließen</button>
         </div>
+        </>
+        )}
       </form>
     </div>
   );
@@ -1262,6 +1501,7 @@ const CONTACT_FIELDS = [
   ["city", "Ort"],
   ["phone", "Telefon"],
   ["email", "E-Mail"],
+  ["website", "Website"],
   ["leadDate", "Eingang"],
   ["capturedPlace", "Erfasst in"],
 ] as const satisfies readonly (readonly [keyof LeadForm, string])[];
@@ -1291,6 +1531,7 @@ type LeadForm = {
   street: string;
   phone: string;
   email: string;
+  website: string;
   leadDate: string;
   capturedPlace: string;
   chance: string;
@@ -1308,6 +1549,7 @@ function leadForm(deal: Deal): LeadForm {
     street: deal.street,
     phone: deal.phone,
     email: deal.email,
+    website: deal.website ?? "",
     leadDate: deal.leadDate ?? "",
     capturedPlace: deal.capturedPlace ?? "",
     chance: String(deal.chance ?? ""),
@@ -1506,6 +1748,10 @@ export function DealView({
   const [saveError, setSaveError] = useState("");
   const [dupHits, setDupHits] = useState<{ id: string; name: string; where: string }[]>([]);
   const [probeError, setProbeError] = useState("");
+  const [summary, setSummary] = useState("");
+  const [summaryError, setSummaryError] = useState("");
+  const [summarizing, setSummarizing] = useState(false);
+  const summaryRequest = useRef(0);
   const [officeAsk, setOfficeAsk] = useState<null | "exchange" | "pickup">(null);
   const [pickupDate, setPickupDate] = useState(daysFromToday(1));
   const confirmed = deal.qualified === 1;
@@ -1518,6 +1764,10 @@ export function DealView({
     setSaveError("");
     setDupHits([]);
     setPendingLeave(null);
+    setSummary("");
+    setSummaryError("");
+    setSummarizing(false);
+    summaryRequest.current += 1;
   }, [deal.id]);
   useEffect(() => {
     const next = String(deal.chance ?? "");
@@ -1626,6 +1876,7 @@ export function DealView({
         street: form.street,
         phone: form.phone,
         email: form.email,
+        website: form.website,
         leadDate: form.leadDate || null,
         capturedPlace: form.capturedPlace,
         chance: form.chance === "" ? null : Number(form.chance),
@@ -1731,6 +1982,9 @@ export function DealView({
         {deal.offPipelineAt && !deal.binnedAt && <p className="bin-note">Nicht in der Pipeline. Der Kunde bleibt gespeichert.</p>}
         <div className="deal-head">
           <h1>{baseline.name || "Lead"}</h1>
+          {deal.verbalCommitment && (OPEN_STAGES as readonly string[]).includes(deal.stage) && (
+            <p className="verbal-flag">Mündliche Zusage, Abschluss offen{deal.verbalCommitmentAt ? ` seit ${deDate(deal.verbalCommitmentAt)}` : ""}.</p>
+          )}
         </div>
         <p className="contact-links">
           {baseline.phone ? <a href={`tel:${baseline.phone}`}>{baseline.phone}</a> : <span>Kein Telefon</span>}
@@ -1829,6 +2083,43 @@ export function DealView({
           )}
         </div>
         <h2>Verlauf</h2>
+        <div className="actions">
+          <button
+            type="button"
+            className="secondary"
+            disabled={summarizing}
+            onClick={() => {
+              if (summarizing) return;
+              const request = summaryRequest.current + 1;
+              summaryRequest.current = request;
+              setSummarizing(true);
+              setSummary("");
+              setSummaryError("");
+              api<{ summary: string }>(`/api/deals/${deal.id}/ai-summary`, { method: "POST" })
+                .then((result) => {
+                  if (summaryRequest.current === request) setSummary(result.summary);
+                })
+                .catch((reason: unknown) => {
+                  if (summaryRequest.current === request) setSummaryError(reason instanceof Error ? reason.message : "Die Zusammenfassung konnte nicht erstellt werden.");
+                })
+                .finally(() => {
+                  if (summaryRequest.current === request) setSummarizing(false);
+                });
+            }}
+          >
+            {summarizing ? "Zusammenfassung wird erstellt…" : "KI-Zusammenfassung"}
+          </button>
+        </div>
+        {summaryError && <p className="error">{summaryError}</p>}
+        {summary && (
+          <aside className="ai-summary" aria-label="KI-Zusammenfassung">
+            <div className="ai-summary-head">
+              <h2>KI-Zusammenfassung</h2>
+              <button type="button" className="secondary" onClick={() => setSummary("")}>Schließen</button>
+            </div>
+            <p>{summary}</p>
+          </aside>
+        )}
         <div className="log">
           {salesProcessViews(deal.logs ?? [], deal.processes ?? []).map((process) => {
             if (!process.outcome) {
@@ -1888,8 +2179,8 @@ export function DealView({
               deviceSource: deal.deviceSource,
               hasDevice: (deal.products ?? []).length > 0 && (deal.products ?? []).every((product) => Boolean(product.devicePresetId)),
             }) && <button type="button" className="secondary" onClick={openTrialDraft}>Backoffice informieren</button>}
-            {confirmed && (deal.trialStatus === "scheduled" || deal.trialStatus === "completed") && (
-              <button type="button" className={deal.chance === 90 ? "secondary is-selected" : "secondary"} onClick={() => void onPatch({ verbal: true, chance: 90 })}>Mündliche Zusage</button>
+            {progressChoices(deal).includes("verbal") && (
+              <button type="button" className="secondary" onClick={() => onProgress("verbal")}>Mündliche Zusage</button>
             )}
           </div>
           {!hasFutureAction(deal.plans ?? [], todayIso()) && (
@@ -2111,14 +2402,6 @@ function Outbox({ deal }: { deal: Deal }) {
       {error && <p className="error">{error}</p>}
     </section>
   );
-}
-
-function capturePlace(file: File) {
-  return exifr.gps(file).then(async (gps) => {
-    if (!gps || gps.latitude == null || gps.longitude == null) return "";
-    const found = await api<{ place: string }>(`/api/place?lat=${encodeURIComponent(gps.latitude)}&lon=${encodeURIComponent(gps.longitude)}`);
-    return found.place;
-  }).catch(() => "");
 }
 
 function officeMailto(address: string, subject: string, lines: string[]) {

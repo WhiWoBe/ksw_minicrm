@@ -31,6 +31,11 @@ export function stagePatchError(stage: string, body: { stage?: unknown; nosaleCh
   return null;
 }
 
+export function verbalPatchError(body: object) {
+  if ("verbal" in body) return "Mündliche Zusage nur über den Vorgang";
+  return null;
+}
+
 function stageBeforeLoss(db: AppDatabase, dealId: string) {
   const logs = db.select().from(logEntries).where(eq(logEntries.dealId, dealId)).all();
   const hit = [...logs].reverse().find((entry) => entry.kind === "stage" && entry.body.endsWith("→ NOSALE"));

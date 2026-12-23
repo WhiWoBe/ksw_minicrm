@@ -15,6 +15,7 @@ export const deals = sqliteTable("deals", {
   street: text("street").notNull().default(""),
   phone: text("phone").notNull().default(""),
   email: text("email").notNull().default(""),
+  website: text("website").notNull().default(""),
   stage: text("stage").notNull().default("NEW"),
   qualified: integer("qualified").notNull().default(0),
   productId: text("product_id"),

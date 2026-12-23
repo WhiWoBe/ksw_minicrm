@@ -8,18 +8,41 @@ import { eventTimes, isNextAction, planDescription, planSummary, toIcs, type Cal
 import { placeLabel, type PlaceAddress } from "../shared/place.js";
 import { parseLead } from "../shared/paste.js";
 import { type NextAction, OPEN_STAGES, STAGE_LABEL, STAGES } from "../shared/stages.js";
+import { verbalCommitmentFromLogs } from "../shared/verbal.js";
 import { clearSession, passwordMatches, requireAuth, writeSession } from "./auth.js";
 import { installProcessDiagnostics, noteRoute } from "./diagnostics.js";
 import { openDatabase } from "./db.js";
 import { calendarEvents, dealItems, dealLeases, dealProducts, deals, devicePresets, documents, leaseOffers, logEntries, lookups, practiceCosts, priceItems, salesProcesses, settings } from "./schema.js";
 import { pushPresetToDeals, registerDevicePresetRoutes } from "./routes/device-presets.js";
 import { registerContactRoutes } from "./contact.js";
-import { applyProgress, stagePatchError } from "./progress.js";
+import { applyProgress, stagePatchError, verbalPatchError } from "./progress.js";
 import { postPlan } from "./plan-schedule.js";
 import { assignProductDevice, deleteStoredDocument, ownedDocuments as ownedDocumentRows, prefillSlot as prefillProductSlot, syncDealDocuments as syncProductDocuments } from "./product-sync.js";
+import { registerAiRoutes } from "./ai.js";
 import { registerSettingsRoutes } from "./routes/settings.js";
 import { linkPricePresets, loadSettings, seedDevicePresets, seedIfEmpty, seedLeaseOffers } from "./seed.js";
 
+function loadOptionalEnvFile() {
+  let raw = "";
+  try {
+    raw = fs.readFileSync(path.join(process.cwd(), ".env"), "utf8");
+  } catch {
+    return;
+  }
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const split = trimmed.indexOf("=");
+    if (split <= 0) continue;
+    const key = trimmed.slice(0, split).trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || process.env[key] !== undefined) continue;
+    let value = trimmed.slice(split + 1).trim();
+    if ((value.startsWith("\"") && value.endsWith("\"")) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
+    process.env[key] = value;
+  }
+}
+
+loadOptionalEnvFile();
 installProcessDiagnostics();
 
 const dataDir = process.env.DATA_DIR || path.join(process.cwd(), "data");
@@ -35,6 +58,7 @@ app.use("*", async (c, next) => {
   await next();
 });
 app.use("*", requireAuth);
+registerAiRoutes(app, db);
 
 function now() {
   return new Date().toISOString();
@@ -307,6 +331,7 @@ function presentDeal(row: typeof deals.$inferSelect) {
     if (product.devicePresetId) prefillProductSlot(db, row.id, product.id, product.devicePresetId, product.devicePresetId);
   }
   ensureLeaseRow(row);
+  const logs = logsFor(row.id);
   return {
     ...row,
     plans: confirmedPlans(row.id).map((event) => publicPlan(event)!),
@@ -321,8 +346,9 @@ function presentDeal(row: typeof deals.$inferSelect) {
     products: productsFor(row.id),
     leases: leasesFor(row.id),
     processes: processesFor(row.id),
-    logs: logsFor(row.id),
+    logs,
     costs: costsFor(row.id),
+    ...verbalCommitmentFromLogs(logs),
   };
 }
 
@@ -788,7 +814,15 @@ app.get("/api/deals", (c) => {
     rows = rows.slice(0, recent);
     if (included && !rows.some((row) => row.id === included.id)) rows.push(included);
   }
-  return c.json(rows.map((row) => ({ ...row, productName: productLabel(row), offerTotal: offerTotal(row.id), plan: publicPlan(confirmedPlans(row.id)[0] ?? null) })));
+  const ids = new Set(rows.map((row) => row.id));
+  const verbalLogs = db.select().from(logEntries).all().filter((entry) => ids.has(entry.dealId));
+  return c.json(rows.map((row) => ({
+    ...row,
+    productName: productLabel(row),
+    offerTotal: offerTotal(row.id),
+    plan: publicPlan(confirmedPlans(row.id)[0] ?? null),
+    ...verbalCommitmentFromLogs(verbalLogs.filter((entry) => entry.dealId === row.id)),
+  })));
 });
 
 function calendarRows() {
@@ -913,6 +947,7 @@ app.post("/api/deals", async (c) => {
     street?: string;
     phone?: string;
     email?: string;
+    website?: string;
     productId?: string | null;
     devicePresetId?: string | null;
     lineId?: string | null;
@@ -941,6 +976,7 @@ app.post("/api/deals", async (c) => {
       street: body.street?.trim() ?? "",
       phone: body.phone?.trim() ?? "",
       email: body.email?.trim() ?? "",
+      website: body.website?.trim() ?? "",
       stage: "NEW",
       productId: body.productId ?? null,
       devicePresetId: body.devicePresetId ?? null,
@@ -1054,6 +1090,8 @@ app.patch("/api/deals/:id", async (c) => {
   const current = dealById(c.req.param("id"));
   if (!current) return c.json({ error: "Nicht gefunden" }, 404);
   const body = await c.req.json<Record<string, unknown>>();
+  const verbalBlocked = verbalPatchError(body);
+  if (verbalBlocked) return c.json({ error: verbalBlocked }, 400);
   const blocked = stagePatchError(current.stage, body);
   if (blocked) return c.json({ error: blocked }, 400);
   if (typeof body.devicePresetId === "string" && body.devicePresetId && !db.select().from(devicePresets).where(eq(devicePresets.id, body.devicePresetId)).get()) {
@@ -1067,6 +1105,7 @@ app.patch("/api/deals/:id", async (c) => {
       street: typeof body.street === "string" ? body.street : current.street,
       phone: typeof body.phone === "string" ? body.phone : current.phone,
       email: typeof body.email === "string" ? body.email : current.email,
+      website: typeof body.website === "string" ? body.website : current.website,
       stage: current.stage,
       qualified: body.qualified === undefined ? current.qualified : body.qualified ? 1 : 0,
       productId: body.productId === undefined ? current.productId : (body.productId as string | null),
@@ -1076,7 +1115,7 @@ app.patch("/api/deals/:id", async (c) => {
       ownerId: body.ownerId === undefined ? current.ownerId : (body.ownerId as string | null),
       specialtyId: body.specialtyId === undefined ? current.specialtyId : (body.specialtyId as string | null),
       competitorId: body.competitorId === undefined ? current.competitorId : (body.competitorId as string | null),
-      chance: body.verbal === true ? 90 : body.chance === undefined ? current.chance : (body.chance as number | null),
+      chance: body.chance === undefined ? current.chance : (body.chance as number | null),
       nextAction: typeof body.nextAction === "string" ? body.nextAction : current.nextAction,
       nextDate: body.nextDate === undefined ? current.nextDate : (body.nextDate as string | null),
       leadDate: body.leadDate === undefined ? current.leadDate : leadDay(body.leadDate, null),
@@ -1105,9 +1144,6 @@ app.patch("/api/deals/:id", async (c) => {
   if (typeof body.probeAt === "string" && saved.probeAt) {
     const [probeDate, probeClock] = saved.probeAt.split("T");
     savePlan(saved, "CONTACT", probeDate, probeClock.slice(0, 5), `plan:${saved.id}:probe`, `Probestellung: ${saved.name}`);
-  }
-  if (body.verbal === true && !db.select().from(logEntries).where(and(eq(logEntries.dealId, current.id), eq(logEntries.body, "Mündliche Zusage"))).get()) {
-    addLog(current.id, "state", "Mündliche Zusage");
   }
   relabelPlan(saved);
   if (body.nextDate !== undefined || typeof body.nextAction === "string") {

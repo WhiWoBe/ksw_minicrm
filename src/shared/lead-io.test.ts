@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CARD_SAMPLE, parseCard } from "./card.js";
+import { CARD_SAMPLE, cardFieldsFromReading, parseCard, type CardFields, type CardProposal } from "./card.js";
 import { wearCost, yearlyCosts, yearlyEarnings, yearlyLeft } from "./economics.js";
 import { leadListText, type ExportLead } from "./export.js";
 
@@ -21,6 +21,12 @@ describe("business card", () => {
     expect(card?.name).toBe("Ada Beispiel");
     expect(card?.phone).toBe("+49 170 / 0000000");
     expect(card?.city).toBe("10115 Berlin");
+  });
+
+  it("extracts a website without confusing an email domain", () => {
+    const card = parseCard("Ada Beispiel\nada@example.com\nwww.example.de\n10115 Berlin");
+    expect(card?.email).toBe("ada@example.com");
+    expect(card?.website).toBe("www.example.de");
   });
 
   it("repairs common OCR spacing and postcode mistakes", () => {
@@ -61,6 +67,36 @@ describe("business card", () => {
     expect(parseCard("Praxis Nord\nAdlerweg\n12\n12203 Berlin")?.street).toBe("Adlerweg 12");
     expect(parseCard("Praxis Nord\nKantallee\n12a\n12203 Berlin")?.street).toBe("Kantallee 12a");
     expect(parseCard("Praxis Nord\nKirschgasse\n12\n12203 Berlin")?.street).toBe("Kirschgasse 12");
+  });
+
+  it("fills from the proposal without erasing parser or typed values", () => {
+    const current: CardFields = { name: "Schon erfasst", practice: "", street: "Meine Straße", city: "", phone: "", email: "", website: "", note: "" };
+    const parsed = parseCard("Ada Beispiel\nPraxis Nord\n10115 Berlin\n0301234567");
+    const proposal: CardProposal = {
+      name: "Dr. Ada Beispiel",
+      practice: null,
+      street: null,
+      city: null,
+      phone: "0301234567",
+      email: null,
+      website: null,
+      note: "Fachärztin",
+      uncertainFields: ["email"],
+    };
+    expect(cardFieldsFromReading(current, parsed, proposal)).toMatchObject({
+      name: "Dr. Ada Beispiel",
+      practice: "Praxis Nord",
+      street: "Meine Straße",
+      city: "10115 Berlin",
+      phone: "0301234567",
+      note: "Fachärztin",
+    });
+    expect(cardFieldsFromReading(current, parsed, null)).toMatchObject({
+      name: "Ada Beispiel",
+      practice: "Praxis Nord",
+      street: "Meine Straße",
+      city: "10115 Berlin",
+    });
   });
 
   it("does not use a professional title as the name", () => {

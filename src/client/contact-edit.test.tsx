@@ -2,6 +2,7 @@
 import { act, createElement, type RefObject } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { progressChoices } from "../shared/progress";
 import { DealView } from "./App";
 import type { Deal, DevicePreset, Meta } from "./api";
 
@@ -115,6 +116,7 @@ describe("contact metadata editing", () => {
   let root: Root;
   let host: HTMLDivElement;
   const onPatch = vi.fn<(body: Record<string, unknown>) => Promise<Deal>>();
+  const onProgress = vi.fn();
   const onChange = vi.fn();
   const tryLeaveRef = { current: (action: () => void) => action() } as RefObject<(action: () => void) => void>;
   const noteRef = { current: null } as RefObject<HTMLTextAreaElement | null>;
@@ -130,7 +132,7 @@ describe("contact metadata editing", () => {
         planRef,
         onChange,
         onPatch,
-        onProgress: vi.fn(),
+        onProgress,
         onClose: vi.fn(),
         onLeavePipeline: vi.fn(),
         onReturnPipeline: vi.fn(async () => undefined),
@@ -146,6 +148,7 @@ describe("contact metadata editing", () => {
     document.body.appendChild(host);
     root = createRoot(host);
     onPatch.mockReset();
+    onProgress.mockReset();
     onChange.mockReset();
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify([]), { status: 200 })));
   });
@@ -254,5 +257,31 @@ describe("contact metadata editing", () => {
     expect(go).toHaveBeenCalledOnce();
     expect(onPatch).not.toHaveBeenCalled();
     expect(document.body.textContent).not.toContain("Änderungen speichern?");
+  });
+
+  it("launches Mündliche Zusage only when the shared progression rules allow it", async () => {
+    const eligible = deal({
+      stage: "PREP",
+      qualified: 1,
+      offerSentAt: "2026-11-02T09:00:00.000Z",
+      trialStatus: "scheduled",
+      probeAt: "2026-11-19T14:30:00",
+      chance: 50,
+    });
+    expect(progressChoices(eligible)).toContain("verbal");
+    await render(eligible);
+    await act(async () => button("Mündliche Zusage")?.click());
+    expect(onProgress).toHaveBeenCalledTimes(1);
+    expect(onProgress).toHaveBeenCalledWith("verbal");
+    expect(onPatch).not.toHaveBeenCalled();
+
+    const completed = deal({ stage: "PREP", qualified: 1, trialStatus: "completed", chance: 90 });
+    const decided = deal({ stage: "DECIDE", qualified: 1, trialStatus: "scheduled", probeAt: "2026-11-19T14:30:00" });
+    expect(progressChoices(completed)).not.toContain("verbal");
+    expect(progressChoices(decided)).not.toContain("verbal");
+    await render(completed);
+    expect(button("Mündliche Zusage")).toBeUndefined();
+    await render(decided);
+    expect(button("Mündliche Zusage")).toBeUndefined();
   });
 });

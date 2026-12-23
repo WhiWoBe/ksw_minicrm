@@ -153,6 +153,7 @@ export type Deal = {
   street: string;
   phone: string;
   email: string;
+  website?: string;
   stage: string;
   qualified: number;
   productId: string | null;
@@ -161,6 +162,8 @@ export type Deal = {
   sourceId: string | null;
   ownerId: string | null;
   chance: number | null;
+  verbalCommitment?: boolean;
+  verbalCommitmentAt?: string | null;
   specialtyId: string | null;
   competitorId: string | null;
   nextAction: string;
